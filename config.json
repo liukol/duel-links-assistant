@@ -1,0 +1,935 @@
+{
+  "window": {
+    "title_contains": "Yu-Gi-Oh! DUEL LINKS",
+    "min_width": 700,
+    "min_height": 400,
+    "calibrated_size": [
+      1626,
+      971
+    ],
+    "observation_roi": [
+      0.29,
+      0.033,
+      0.713,
+      0.99
+    ],
+    "supplemental_rois": [
+      [
+        0.713,
+        0.94,
+        0.999,
+        0.99
+      ]
+    ],
+    "ocr_scale": 0.75,
+    "client_layout": {
+      "canonical_size": [
+        1626,
+        971
+      ],
+      "reference_content_rect": [
+        13,
+        58,
+        1613,
+        958
+      ]
+    },
+    "auto_resize": true,
+    "target_client_size": [
+      1600,
+      900
+    ],
+    "fit_small_screen": true
+  },
+  "hotkeys": {
+    "pause": "tab",
+    "quit": "f9",
+    "start": "tab"
+  },
+  "timers": {
+    "poll_seconds": 0.12,
+    "action_timeout_seconds": 90,
+    "action_cooldown_seconds": 0.3,
+    "state_confirm_samples": 1,
+    "level_confirm_samples": 2,
+    "wanderer_cleanup_minutes": 30,
+    "duel_timeout_seconds": 900,
+    "max_repeated_actions": 4,
+    "animation_repeat_limit": 20
+  },
+  "verified_actions": {
+    "result_ok": {
+      "position": [
+        0.5,
+        0.94
+      ],
+      "label": "胜负结果-好"
+    },
+    "level_reward_next": {
+      "position": [
+        0.5,
+        0.95
+      ],
+      "label": "角色奖励-下一步"
+    },
+    "activity_ok": {
+      "position": [
+        0.5,
+        0.7
+      ],
+      "label": "活动积分-好"
+    },
+    "item_ok": {
+      "position": [
+        0.5,
+        0.645
+      ],
+      "label": "活动物品-好"
+    },
+    "item_next": {
+      "position": [
+        0.5,
+        0.95
+      ],
+      "label": "活动物品-下一步"
+    },
+    "score_next": {
+      "position": [
+        0.5,
+        0.95
+      ],
+      "label": "决斗评价-下一步"
+    }
+  },
+  "actions": {
+    "home_portal": {
+      "position": [
+        0.57,
+        0.46
+      ],
+      "label": "进入传送门"
+    },
+    "portal_switch": {
+      "position": [
+        0.36,
+        0.16
+      ],
+      "label": "切换传送门"
+    },
+    "gate_duel": {
+      "position": [
+        0.5,
+        0.865
+      ],
+      "label": "开始决斗"
+    },
+    "dialog_next": {
+      "position": [
+        0.69,
+        0.95
+      ],
+      "label": "推进对白"
+    },
+    "auto_duel": {
+      "position": [
+        0.6,
+        0.875
+      ],
+      "label": "自动决斗"
+    },
+    "manual_duel": {
+      "position": [
+        0.395,
+        0.865
+      ],
+      "label": "进入手动决斗"
+    },
+    "character_close": {
+      "position": [
+        0.5,
+        0.9
+      ],
+      "label": "关闭角色列表"
+    },
+    "portal_back": {
+      "position": [
+        0.32,
+        0.94
+      ],
+      "label": "返回传送门"
+    },
+    "character_open": {
+      "position": [
+        0.615,
+        0.865
+      ],
+      "label": "打开当前角色"
+    },
+    "character_switch": {
+      "position": [
+        0.685,
+        0.845
+      ],
+      "label": "打开角色列表"
+    },
+    "gate_next_opponent": {
+      "position": [
+        0.7,
+        0.47
+      ],
+      "label": "下一个蓝门对手"
+    },
+    "home_next_scene": {
+      "position": [
+        0.7,
+        0.57
+      ],
+      "label": "下一个主场景"
+    },
+    "character_confirm": {
+      "position": [
+        0.5,
+        0.91
+      ],
+      "label": "确认角色选择"
+    },
+    "home_layout_toggle": {
+      "position": [
+        0.5,
+        0.88
+      ],
+      "label": "切换到HOME固定路人界面"
+    },
+    "home_gate_open": {
+      "position": [
+        0.344,
+        0.955
+      ],
+      "label": "打开HOME传送门"
+    },
+    "level_up_notice_close": {
+      "position": [
+        0.5,
+        0.9
+      ],
+      "label": "关闭升级奖励动画"
+    },
+    "reward_animation_skip": {
+      "position": [
+        0.5,
+        0.95
+      ],
+      "label": "跳过奖励动画"
+    }
+  },
+  "features": {
+    "gate_farming": false,
+    "character_switching": false,
+    "wanderer_cleanup": true,
+    "equip_cards": true
+  },
+  "gates": {
+    "priority": "blue",
+    "blue": {
+      "enabled": false,
+      "position": [
+        0.4,
+        0.694
+      ],
+      "resource_rois": [
+        [
+          0.414,
+          0.767,
+          0.49,
+          0.812
+        ],
+        [
+          0.52,
+          0.765,
+          0.606,
+          0.817
+        ]
+      ],
+      "max_opponents": 40
+    },
+    "red": {
+      "enabled": false,
+      "position": [
+        0.4,
+        0.617
+      ],
+      "resource_rois": [
+        [
+          0.424,
+          0.772,
+          0.489,
+          0.811
+        ]
+      ],
+      "ready_keywords": [
+        "暗貘良"
+      ]
+    }
+  },
+  "gate_switch_marker": {
+    "reference": "assets/template_01.png",
+    "roi": [
+      0.304,
+      0.692,
+      0.69,
+      0.9
+    ],
+    "threshold": 0.9
+  },
+  "character_level_rois": {
+    "level_reward": [
+      0.582,
+      0.437,
+      0.676,
+      0.509
+    ],
+    "character_page": [
+      0.6,
+      0.73,
+      0.69,
+      0.79
+    ]
+  },
+  "character_name_rois": {
+    "level_reward": [
+      0.405,
+      0.3,
+      0.596,
+      0.4
+    ],
+    "character_page": [
+      0.33,
+      0.173,
+      0.54,
+      0.32
+    ]
+  },
+  "progress_file": "progress.json",
+  "characters": [
+    {
+      "name": "海马圭平",
+      "enabled": true,
+      "target_level": 39,
+      "selection_verified": true,
+      "ocr_aliases": [
+        "海马封平",
+        "海马哇平"
+      ],
+      "select_position": [
+        0.533,
+        0.285
+      ],
+      "roster_level_roi": [
+        0.521,
+        0.223,
+        0.561,
+        0.246
+      ],
+      "portrait": {
+        "reference": "assets/template_02.png",
+        "roi": [
+          0.513,
+          0.262,
+          0.555,
+          0.33
+        ],
+        "threshold": 0.9
+      },
+      "identity_markers": {
+        "character_page": {
+          "reference": "assets/template_03.png",
+          "roi": [
+            0.514,
+            0.335,
+            0.643,
+            0.68
+          ],
+          "threshold": 0.92
+        },
+        "level_reward": {
+          "reference": "assets/template_04.png",
+          "roi": [
+            0.343,
+            0.318,
+            0.398,
+            0.438
+          ],
+          "threshold": 0.9
+        }
+      }
+    },
+    {
+      "name": "海马濑人",
+      "enabled": true,
+      "target_level": 39,
+      "selection_verified": true,
+      "select_position": [
+        0.466,
+        0.28
+      ],
+      "roster_level_roi": [
+        0.459,
+        0.223,
+        0.494,
+        0.251
+      ],
+      "portrait": {
+        "reference": "assets/template_02.png",
+        "roi": [
+          0.445,
+          0.262,
+          0.488,
+          0.33
+        ],
+        "threshold": 0.9
+      }
+    }
+  ],
+  "cleanup": {
+    "enabled": true,
+    "scene_count": 4,
+    "search_roi": [
+      0.32,
+      0.35,
+      0.68,
+      0.8
+    ],
+    "scene_marker_roi": [
+      0.3,
+      0.31,
+      0.7,
+      0.53
+    ],
+    "scene_change_threshold": 0.04,
+    "detect_portrait_rings": true,
+    "reference_width": 1626,
+    "min_face_fraction": 0.12,
+    "max_candidates": 16,
+    "max_seconds": 3600,
+    "max_duels": 50,
+    "idle_poll_seconds": 5,
+    "exclude_ready_keywords": [
+      "暗貘良",
+      "决斗训练师",
+      "流浪者"
+    ],
+    "targets": [
+      {
+        "name": "普通路人-黑发女生",
+        "reference": "assets/template_05.png",
+        "roi": [
+          0.445,
+          0.578,
+          0.482,
+          0.638
+        ],
+        "threshold": 0.86
+      },
+      {
+        "name": "普通路人-棕发男生",
+        "reference": "assets/template_05.png",
+        "roi": [
+          0.543,
+          0.605,
+          0.582,
+          0.659
+        ],
+        "threshold": 0.86
+      },
+      {
+        "name": "普通路人-金发男生",
+        "reference": "assets/template_06.png",
+        "roi": [
+          0.392,
+          0.72,
+          0.433,
+          0.789
+        ],
+        "threshold": 0.86
+      }
+    ],
+    "fixed_home": {
+      "home_marker": {
+        "reference": "assets/template_07.png",
+        "roi": [
+          0.483,
+          0.853,
+          0.521,
+          0.921
+        ],
+        "threshold": 0.92
+      },
+      "search_roi": [
+        0.65,
+        0.345,
+        0.711,
+        0.552
+      ],
+      "detect_portrait_rings": true,
+      "reference_width": 1626,
+      "min_face_fraction": 0.1,
+      "max_candidates": 4,
+      "empty_confirm_samples": 3,
+      "targets": []
+    }
+  },
+  "deck": {
+    "enabled": true,
+    "mode": "native",
+    "equip_cards": [
+      "团结之力",
+      "守护者之力"
+    ],
+    "manual_profile": {
+      "verified": true,
+      "click_layout": true,
+      "controls_roi": [
+        0.29,
+        0.2,
+        0.712,
+        0.98
+      ],
+      "turn_roi": [
+        0.56,
+        0.055,
+        0.67,
+        0.14
+      ],
+      "card_info_roi": [
+        0.003,
+        0.56,
+        0.283,
+        0.74
+      ],
+      "own_roi": [
+        0.4,
+        0.532,
+        0.603,
+        0.65
+      ],
+      "enemy_roi": [
+        0.4,
+        0.32,
+        0.603,
+        0.443
+      ],
+      "hand_roi": [
+        0.365,
+        0.862,
+        0.607,
+        0.995
+      ],
+      "selection_roi": [
+        0.297,
+        0.606,
+        0.703,
+        0.737
+      ],
+      "phase_position": [
+        0.682,
+        0.666
+      ],
+      "dismiss_position": [
+        0.69,
+        0.5
+      ],
+      "draw_position": [
+        0.69,
+        0.5
+      ]
+    },
+    "actions": [],
+    "attack_position": null,
+    "direct_attack_position": null,
+    "end_turn_position": null,
+    "manual_fallback": true
+  },
+  "screenshots": {
+    "diagnostics_directory": "diagnostics",
+    "keep_last": 30
+  },
+  "fast_mode": true,
+  "gate_menu": {
+    "reference": "assets/template_08.png",
+    "search_roi": [
+      0.297,
+      0.525,
+      0.703,
+      0.925
+    ],
+    "threshold": 0.7,
+    "max_scrolls": 12,
+    "scroll_start": [
+      0.6,
+      0.64
+    ],
+    "scroll_end": [
+      0.6,
+      0.87
+    ],
+    "scroll_position": [
+      0.6,
+      0.7
+    ],
+    "scroll_ticks": 8
+  },
+  "level_up_notice_marker": {
+    "reference": "assets/template_09.png",
+    "roi": [
+      0.382,
+      0.255,
+      0.522,
+      0.367
+    ],
+    "threshold": 0.92
+  },
+  "reward_animation_marker": {
+    "reference": "assets/template_04.png",
+    "roi": [
+      0.335,
+      0.064,
+      0.529,
+      0.239
+    ],
+    "threshold": 0.97
+  },
+  "fast_screen_markers": [
+    {
+      "reference": "assets/template_04.png",
+      "rois": [
+        [
+          0.46,
+          0.62,
+          0.576,
+          0.665
+        ]
+      ],
+      "text": "角色升级奖励",
+      "threshold": 0.97
+    },
+    {
+      "reference": "assets/template_10.png",
+      "rois": [
+        [
+          0.455,
+          0.274,
+          0.538,
+          0.313
+        ]
+      ],
+      "text": "决斗评价 奖励",
+      "threshold": 0.97
+    },
+    {
+      "reference": "assets/template_11.png",
+      "rois": [
+        [
+          0.445,
+          0.341,
+          0.552,
+          0.369
+        ],
+        [
+          0.44,
+          0.672,
+          0.564,
+          0.706
+        ]
+      ],
+      "text": "获得活动分数",
+      "threshold": 0.97
+    },
+    {
+      "reference": "assets/template_12.png",
+      "rois": [
+        [
+          0.44,
+          0.446,
+          0.559,
+          0.472
+        ],
+        [
+          0.44,
+          0.66,
+          0.565,
+          0.704
+        ]
+      ],
+      "text": "获得活动物品",
+      "threshold": 0.97
+    }
+  ],
+  "navigation": {
+    "enabled": true,
+    "return_timeout_seconds": 120,
+    "max_recovery_attempts": 2
+  },
+  "character_scan": {
+    "enabled": true,
+    "roster_roi": [
+      0.365,
+      0.21,
+      0.635,
+      0.86
+    ],
+    "scroll_position": [
+      0.6,
+      0.7
+    ],
+    "scroll_ticks": 3,
+    "max_scrolls": 60,
+    "column_centers": [
+      0.399,
+      0.466,
+      0.533,
+      0.6
+    ],
+    "cell_level_fallback": true
+  },
+  "reward_multiplier": {
+    "enabled": true,
+    "value": 3,
+    "bar_roi": [
+      0.395,
+      0.93,
+      0.711,
+      0.988
+    ]
+  },
+  "level_rewards": {
+    "enabled": true,
+    "worlds": {
+      "DM": {
+        "cap": 45,
+        "rewards": {
+          "2": 5,
+          "4": 10,
+          "5": 15,
+          "9": 20,
+          "12": 35,
+          "15": 50,
+          "17": 60,
+          "19": 75,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "32": 200,
+          "34": 250,
+          "37": 200,
+          "39": 250,
+          "42": 100,
+          "43": 200,
+          "44": 250
+        }
+      },
+      "GX": {
+        "cap": 45,
+        "rewards": {
+          "2": 10,
+          "6": 15,
+          "9": 25,
+          "12": 35,
+          "15": 50,
+          "17": 60,
+          "19": 75,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "30": 300,
+          "32": 200,
+          "34": 250,
+          "37": 200,
+          "39": 250,
+          "42": 100,
+          "43": 200,
+          "44": 250
+        }
+      },
+      "DSOD": {
+        "cap": 40,
+        "rewards": {
+          "2": 10,
+          "6": 15,
+          "9": 25,
+          "12": 35,
+          "15": 50,
+          "17": 60,
+          "19": 75,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "30": 300,
+          "32": 200,
+          "34": 250,
+          "37": 200,
+          "39": 250
+        }
+      },
+      "5DS": {
+        "cap": 40,
+        "rewards": {
+          "2": 10,
+          "6": 15,
+          "9": 25,
+          "12": 35,
+          "15": 50,
+          "17": 60,
+          "19": 75,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "30": 300,
+          "32": 200,
+          "34": 250,
+          "37": 200,
+          "39": 250
+        }
+      },
+      "Z4": {
+        "cap": 40,
+        "rewards": {
+          "2": 10,
+          "6": 15,
+          "9": 25,
+          "12": 35,
+          "15": 50,
+          "17": 60,
+          "19": 75,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "30": 300,
+          "32": 200,
+          "34": 250,
+          "37": 200,
+          "39": 250
+        }
+      },
+      "A5": {
+        "cap": 40,
+        "rewards": {
+          "2": 10,
+          "6": 15,
+          "9": 25,
+          "12": 35,
+          "15": 50,
+          "17": 60,
+          "19": 75,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "30": 300,
+          "32": 200,
+          "34": 250,
+          "37": 200,
+          "39": 250
+        }
+      },
+      "V6": {
+        "cap": 40,
+        "rewards": {
+          "2": 10,
+          "6": 15,
+          "9": 25,
+          "12": 35,
+          "15": 50,
+          "17": 60,
+          "19": 75,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "30": 300,
+          "32": 200,
+          "34": 250,
+          "37": 200,
+          "39": 250
+        }
+      },
+      "S7": {
+        "cap": 35,
+        "rewards": {
+          "2": 10,
+          "4": 20,
+          "9": 50,
+          "15": 50,
+          "17": 60,
+          "19": 80,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "32": 100,
+          "33": 150,
+          "34": 200
+        }
+      },
+      "G8": {
+        "cap": 35,
+        "rewards": {
+          "2": 10,
+          "4": 20,
+          "9": 50,
+          "15": 50,
+          "17": 60,
+          "19": 80,
+          "22": 100,
+          "24": 120,
+          "26": 150,
+          "28": 200,
+          "29": 250,
+          "32": 100,
+          "33": 150,
+          "34": 200
+        }
+      }
+    },
+    "source": "用户提供的升级奖励表；GX上限按截图45级；可随游戏更新修改"
+  },
+  "roster_audit": {
+    "filter_position": [
+      0.619,
+      0.175
+    ],
+    "filter_menu_roi": [
+      0.29,
+      0.53,
+      0.71,
+      0.92
+    ],
+    "header_roi": [
+      0.374,
+      0.157,
+      0.607,
+      0.198
+    ],
+    "step_timeout_seconds": 60,
+    "timeout_seconds": 1200,
+    "menu_tick_roi": [
+      0.305,
+      0.55,
+      0.342,
+      0.91
+    ],
+    "menu_row_height": 0.0775
+  }
+}

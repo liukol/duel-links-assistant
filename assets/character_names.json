@@ -1,0 +1,1827 @@
+{
+  "checked_on": "2026-10-18",
+  "translation_source": "https://zh.wikipedia.org/wiki/游戏王：决斗链接",
+  "notes": "官方名单含不同外观；中文译名存在地区差异，未核实的假名姓名保留官方日文，不强制纠正未知OCR。",
+  "characters": [
+    {
+      "name": "暗游戏",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "闇遊戯",
+        "Yami Yugi"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Yami Yugi"
+    },
+    {
+      "name": "海马濑人",
+      "worlds": [
+        "DM",
+        "DSOD"
+      ],
+      "aliases": [
+        "海马瀨人",
+        "海馬瀨人",
+        "海馬瀬人",
+        "Seto Kaiba"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Seto Kaiba",
+      "game_names": {
+        "DSOD": "海马濑人（DSOD）"
+      }
+    },
+    {
+      "name": "城之内克也",
+      "worlds": [
+        "DM",
+        "DSOD"
+      ],
+      "aliases": [
+        "城内克也",
+        "城内克山",
+        "城内克曲",
+        "城之内克山",
+        "城之内克曲",
+        "城之內克也",
+        "城之内克也",
+        "Joey Wheeler"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Joey Wheeler",
+      "game_names": {
+        "DSOD": "城之内克也（DSOD）"
+      }
+    },
+    {
+      "name": "孔雀舞",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "孔雀舞",
+        "Mai Valentine"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Mai Valentine"
+    },
+    {
+      "name": "真崎杏子",
+      "worlds": [
+        "DM",
+        "DSOD"
+      ],
+      "aliases": [
+        "真崎杏子",
+        "Téa Gardner",
+        "Tea Gardner"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Téa Gardner",
+      "game_names": {
+        "DSOD": "真崎杏子（DSOD）"
+      }
+    },
+    {
+      "name": "武藤游戏",
+      "worlds": [
+        "DM",
+        "DSOD"
+      ],
+      "aliases": [
+        "武藏游戏",
+        "武腾游戏",
+        "武藤遊戲",
+        "武藤遊戯",
+        "Yugi Muto"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Yugi Muto",
+      "game_names": {
+        "DSOD": "武藤游戏（DSOD）"
+      }
+    },
+    {
+      "name": "昆虫专家羽蛾",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "インセクター羽蛾",
+        "Weevil Underwood"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Weevil Underwood",
+      "game_name": "昆虫羽蛾"
+    },
+    {
+      "name": "硬汉龙崎",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "ダイナソー竜崎",
+        "Rex Raptor"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Rex Raptor",
+      "game_name": "恐龙龙崎"
+    },
+    {
+      "name": "梶木渔太",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "梶木漁太",
+        "Mako Tsunami"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Mako Tsunami"
+    },
+    {
+      "name": "暗马利克",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "闇マリク",
+        "Yami Marik"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Yami Marik"
+    },
+    {
+      "name": "马利克·伊修达尔",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "マリク・イシュタール",
+        "Marik Ishtar"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Marik Ishtar"
+    },
+    {
+      "name": "暗貘良",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "闇バクラ",
+        "Yami Bakura"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Yami Bakura"
+    },
+    {
+      "name": "盗贼基斯",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "バンデット・キース",
+        "Bandit Keith"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Bandit Keith"
+    },
+    {
+      "name": "伊西丝·伊修达尔",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "イシズ・イシュタール",
+        "Ishizu Ishtar"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Ishizu Ishtar"
+    },
+    {
+      "name": "利希德",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "リシド",
+        "Odion"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Odion"
+    },
+    {
+      "name": "贝卡斯·克罗佛多",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "ペガサス・J・クロフォード",
+        "Maximillion Pegasus"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Maximillion Pegasus",
+      "game_name": "帕伽索斯·J·克劳福德"
+    },
+    {
+      "name": "海马圭平",
+      "worlds": [
+        "DM",
+        "DSOD"
+      ],
+      "aliases": [
+        "海馬圭平",
+        "海馬モクバ",
+        "Mokuba Kaiba"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Mokuba Kaiba",
+      "game_names": {
+        "DSOD": "海马圭平（DSOD）",
+        "DM": "海马圭平（DM）"
+      }
+    },
+    {
+      "name": "迷宫兄弟",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "迷宮兄弟",
+        "Paradox Brothers"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Paradox Brothers"
+    },
+    {
+      "name": "潘朵拉",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "パンドラ",
+        "Arkana"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Arkana",
+      "game_name": "潘多拉"
+    },
+    {
+      "name": "鬼骨冢",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "鬼骨塚",
+        "ゴースト骨塚",
+        "Bonz"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Bonz"
+    },
+    {
+      "name": "天才絽场",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "エスパー絽場",
+        "Espa Roba"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Espa Roba",
+      "game_name": "天才吕场"
+    },
+    {
+      "name": "本田广人",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "本田ヒロト",
+        "Tristan Taylor"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Tristan Taylor"
+    },
+    {
+      "name": "光与暗之假面",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "光と闇の仮面",
+        "Lumis and Umbra"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Lumis and Umbra"
+    },
+    {
+      "name": "御伽龙儿",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "御伽龍児",
+        "Duke Devlin"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Duke Devlin"
+    },
+    {
+      "name": "武藤双六",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "武藤双六",
+        "Solomon Muto"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Solomon Muto"
+    },
+    {
+      "name": "蕾贝卡·霍普金斯",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "レベッカ・ホプキンス",
+        "Rebecca Hawkins"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Rebecca Hawkins"
+    },
+    {
+      "name": "川井静香",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "川井静香",
+        "Serenity Wheeler"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Serenity Wheeler"
+    },
+    {
+      "name": "闇遊戯（ストリート）Another Style",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "闇遊戯（ストリート）Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/"
+      ],
+      "game_name": "暗游戏（街头）"
+    },
+    {
+      "name": "海馬瀬人（アーバン）Another Style",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "海馬瀬人（アーバン）Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/"
+      ],
+      "game_name": "海马濑人（都市）"
+    },
+    {
+      "name": "城之内克也（カジュアル）Another Style",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "城之内克也（カジュアル）Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/"
+      ],
+      "game_name": "城之内克也（休闲）"
+    },
+    {
+      "name": "真崎杏子（カジュアル）Another Style",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "真崎杏子（カジュアル）Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/"
+      ],
+      "game_name": "真崎杏子（休闲）"
+    },
+    {
+      "name": "海馬モクバ（メアリー姫）Another Style",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "海馬モクバ（メアリー姫）Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/"
+      ]
+    },
+    {
+      "name": "海马乃亚",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "海馬乃亜",
+        "Noah Kaiba"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Noah Kaiba"
+    },
+    {
+      "name": "亚曼尔达",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "アメルダ",
+        "Alister"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dm/"
+      ],
+      "official_en": "Alister"
+    },
+    {
+      "name": "武藤遊戯（ストリート）Another Style",
+      "worlds": [
+        "DM"
+      ],
+      "aliases": [
+        "武藤遊戯（ストリート）Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dm/"
+      ],
+      "game_name": "武藤游戏（街头）"
+    },
+    {
+      "name": "蓝神",
+      "worlds": [
+        "DSOD"
+      ],
+      "aliases": [
+        "藍神",
+        "Aigami"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/"
+      ],
+      "official_en": "Aigami"
+    },
+    {
+      "name": "瑟菈",
+      "worlds": [
+        "DSOD"
+      ],
+      "aliases": [
+        "塞拉",
+        "セラ",
+        "Sera"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/"
+      ],
+      "official_en": "Sera",
+      "game_name": "塞拉"
+    },
+    {
+      "name": "百济木",
+      "worlds": [
+        "DSOD"
+      ],
+      "aliases": [
+        "百済木",
+        "Scud"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/"
+      ],
+      "official_en": "Scud"
+    },
+    {
+      "name": "貘良了",
+      "worlds": [
+        "DSOD"
+      ],
+      "aliases": [
+        "獏良了",
+        "Bakura"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/dsod/",
+        "https://www.konami.com/yugioh/duel_links/en/series/dsod/"
+      ],
+      "official_en": "Bakura"
+    },
+    {
+      "name": "游城十代",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "遊城十代"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "凯撒亮",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "凯萨亮",
+        "凱薩亮",
+        "地狱凯撒亮",
+        "ヘルカイザー亮"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "艾德·菲尼克斯",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "エド・フェニックス"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "约翰·安德森",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "ヨハン・アンデルセン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "万丈目准",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "万丈目準"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "天上院明日香",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "天上院明日香"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "库洛诺斯·德·梅迪契",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "クロノス・デ・メディチ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "尤贝尔",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "ユベル"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "三泽大地",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "三沢大地"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "丸藤翔",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "丸藤翔"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "迪拉诺剑山",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "ティラノ剣山"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "斋王琢磨",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "斎王琢磨"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "十代／尤贝尔",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "遊城十代／ユベル"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "早乙女礼",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "早乙女レイ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "吉姆·库洛克达尔·库库",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "ジム・クロコダイル・クック"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ],
+      "game_name": "吉姆·克劳戴尔·库克"
+    },
+    {
+      "name": "奥斯汀·奥布莱恩",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "オースチン・オブライエン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ],
+      "game_name": "奥斯辛·奥布莱恩"
+    },
+    {
+      "name": "霸王十代",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "覇王十代"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "遊城十代／ユベル（超融合）Another Style",
+      "worlds": [
+        "GX"
+      ],
+      "aliases": [
+        "遊城十代／ユベル（超融合）Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gx/"
+      ]
+    },
+    {
+      "name": "不动游星",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "不動遊星"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "杰克·亚特拉斯",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "ジャック・アトラス"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "乌鸦·霍根",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "クロウ・ホーガン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "十六夜亚纪",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "十六夜アキ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "龙亚",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "龍亞"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "龙可",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "龍可"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "安提诺米",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "アンチノミー"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "牛尾哲",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "牛尾哲"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "暗黑者鬼柳京介",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "DS鬼柳京介"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ],
+      "game_name": "暗黑者 鬼柳京介"
+    },
+    {
+      "name": "暗黑者卡利渚",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "DSカーリー渚"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ],
+      "game_name": "暗黑者 卡利渚"
+    },
+    {
+      "name": "暗黑者雷克斯·戈德温",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "DSレクス・ゴドウィン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ],
+      "game_name": "暗黑者 雷克斯·戈德温"
+    },
+    {
+      "name": "鬼柳京介",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "鬼柳京介"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "卡利渚",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "カーリー渚"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "雪莉·卢布朗",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "シェリー・ルブラン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ],
+      "game_name": "雪莉卢布朗"
+    },
+    {
+      "name": "普拉西多",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "プラシド"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "阿波利亚",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "アポリア"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "帕拉杜克斯",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "パラドックス"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ],
+      "game_name": "帕拉多克斯"
+    },
+    {
+      "name": "Z-ONE",
+      "worlds": [
+        "5DS"
+      ],
+      "aliases": [
+        "ゾーン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/5ds/"
+      ]
+    },
+    {
+      "name": "游马和阿斯特拉尔",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "九十九遊馬／アストラル"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "游马和星光体"
+    },
+    {
+      "name": "神代凌牙",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "神代凌牙"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "神代璃绪",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "神代璃緒"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "武田铁男",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "武田鉄男"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "观月小鸟",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "観月小鳥"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "天城快斗",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "天城カイト"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "Ⅲ",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "Ⅲ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "Ⅳ",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "Ⅳ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "Ⅴ",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "Ⅴ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ]
+    },
+    {
+      "name": "神月安娜",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "神月アンナ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "神月安奈"
+    },
+    {
+      "name": "吉拉格",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "ギラグ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "基拉古"
+    },
+    {
+      "name": "亚里特",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "アリト"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "阿里特"
+    },
+    {
+      "name": "弥赛尔",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "ミザエル"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "米扎艾尔"
+    },
+    {
+      "name": "多鲁贝",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "ドルベ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "德鲁贝"
+    },
+    {
+      "name": "维克多",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "ベクター"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "贝库塔"
+    },
+    {
+      "name": "梅拉格",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "メラグ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "梅拉古"
+    },
+    {
+      "name": "ナッシュ",
+      "worlds": [
+        "Z4"
+      ],
+      "aliases": [
+        "ナッシュ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/zexal/"
+      ],
+      "game_name": "纳修"
+    },
+    {
+      "name": "榊游矢",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "榊遊矢"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "游里",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "ユーリ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "游斗",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "ユート"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "游吾",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "ユーゴ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "柊柚子",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "柊柚子"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "瑟蕾娜",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "セレナ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ],
+      "game_name": "塞瑞娜"
+    },
+    {
+      "name": "黑咲瑠璃",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "黒咲瑠璃"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ],
+      "game_name": "黑咲琉璃"
+    },
+    {
+      "name": "小凛",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "リン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ],
+      "game_name": "凛"
+    },
+    {
+      "name": "权现坂升",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "権現坂昇"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "泽渡真吾",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "沢渡シンゴ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ],
+      "game_name": "泽渡慎吾"
+    },
+    {
+      "name": "赤马零儿",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "赤馬零児"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "紫云院素良",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "紫雲院素良"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "黑咲隼",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "黒咲隼"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ]
+    },
+    {
+      "name": "丹尼斯·麦克菲德",
+      "worlds": [
+        "A5"
+      ],
+      "aliases": [
+        "デニス・マックフィールド"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/arcv/"
+      ],
+      "game_name": "丹尼斯 麦克菲尔德"
+    },
+    {
+      "name": "Playmaker和Ai",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "プレイメーカー＆Ai",
+        "Dlaymaker和A"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ]
+    },
+    {
+      "name": "Soulburner",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "ソウルバーナー",
+        "Soulbumer"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ]
+    },
+    {
+      "name": "Go鬼冢",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "Go鬼塚",
+        "Go鬼家"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ]
+    },
+    {
+      "name": "Blue Angel",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "ブルーエンジェル",
+        "蓝色天使",
+        "藍色天使"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ],
+      "game_name": "蓝色天使"
+    },
+    {
+      "name": "左轮",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "リボルバー"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ]
+    },
+    {
+      "name": "幽灵",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "スペクター"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ]
+    },
+    {
+      "name": "魅影娇娃",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "ゴーストガール"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ],
+      "game_name": "幽灵少女"
+    },
+    {
+      "name": "财前晃",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "財前晃"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ]
+    },
+    {
+      "name": "ソウルバーナー&不霊夢Another Style",
+      "worlds": [
+        "V6"
+      ],
+      "aliases": [
+        "ソウルバーナー&不霊夢Another Style"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/vrains/"
+      ]
+    },
+    {
+      "name": "王道游我",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "王道遊我"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ]
+    },
+    {
+      "name": "上城龙久",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "上城龍久"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ]
+    },
+    {
+      "name": "苍月学人",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "蒼月学人"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ]
+    },
+    {
+      "name": "霧島ロミン",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "霧島ロミン"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ]
+    },
+    {
+      "name": "安立ミミ",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "安立ミミ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ],
+      "game_name": "安立美美"
+    },
+    {
+      "name": "霧島ロア",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "霧島ロア"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ],
+      "game_name": "雾岛露亚"
+    },
+    {
+      "name": "西園寺ネイル",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "西園寺ネイル"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ],
+      "game_name": "西园寺宁琉"
+    },
+    {
+      "name": "六葉アサナ",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "六葉アサナ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ],
+      "game_name": "六叶麻奈"
+    },
+    {
+      "name": "上城大华",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "上城大華"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ]
+    },
+    {
+      "name": "ゴーハ・ユウロ",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "ゴーハ・ユウロ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ],
+      "game_name": "戈哈游路"
+    },
+    {
+      "name": "ゴーハ・ユウオウ",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "ゴーハ・ユウオウ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ],
+      "game_name": "戈哈游王"
+    },
+    {
+      "name": "ゴーハ・ユウカ",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "ゴーハ・ユウカ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ],
+      "game_name": "戈哈游佳"
+    },
+    {
+      "name": "大森面三郎",
+      "worlds": [
+        "S7"
+      ],
+      "aliases": [
+        "大森麺三郎"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/sevens/"
+      ]
+    },
+    {
+      "name": "游迪亚斯·贝尔伽",
+      "worlds": [
+        "G8"
+      ],
+      "aliases": [
+        "游迪亚斯",
+        "尤迪亚斯",
+        "ユウディアス・ベルギャー"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gorush/"
+      ],
+      "game_name": "游天亚守·贝尔伽"
+    },
+    {
+      "name": "王道游飞",
+      "worlds": [
+        "G8"
+      ],
+      "aliases": [
+        "王道遊飛"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gorush/"
+      ]
+    },
+    {
+      "name": "王道游步",
+      "worlds": [
+        "G8"
+      ],
+      "aliases": [
+        "王道遊歩"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gorush/"
+      ]
+    },
+    {
+      "name": "ズウィージョウ・ズィル・ベルギャー",
+      "worlds": [
+        "G8"
+      ],
+      "aliases": [
+        "ズウィージョウ・ズィル・ベルギャー"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gorush/"
+      ],
+      "game_name": "兹维乔·齐尔·贝尔伽"
+    },
+    {
+      "name": "苍月学",
+      "worlds": [
+        "G8"
+      ],
+      "aliases": [
+        "蒼月マナブ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gorush/"
+      ]
+    },
+    {
+      "name": "安立真若",
+      "worlds": [
+        "G8"
+      ],
+      "aliases": [
+        "安立玛喵",
+        "安立マニャ"
+      ],
+      "sources": [
+        "https://www.konami.com/yugioh/duel_links/ja/series/gorush/"
+      ],
+      "game_name": "安立玛喵"
+    },
+    {
+      "name": "六叶麻佳",
+      "worlds": [
+        "G8"
+      ],
+      "aliases": [
+        "六葉麻佳"
+      ],
+      "sources": [],
+      "game_name": "六叶麻佳",
+      "verification": "Steam 简体中文 GO RUSH!! 蓝门名称栏和奖励标题，2026-11-27"
+    }
+  ]
+}
