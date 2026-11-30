@@ -5,9 +5,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from ui_theme import configure_dialog
 
-VERSION = 'v0.5.28 · 2026.11.25'
-NOTICE_ID = 'v0.5.28-pve-engine'
-BODY = 'v0.5.28 更新内容\n\n• 适配新版游戏战斗引擎，恢复独立PvE快速胜利和高分。\n• NPC实战验证：成功胜利，结算10000分、8件奖励。\n• 更新结算快照与逆转接口的版本登记；逆转尚未实战验证。\n• 保留旧版兼容及写入校验；旧版自定义校准和分类召唤记录仍有版本限制。'
+VERSION = 'v0.5.29 · 2026.11.30'
+NOTICE_ID = 'v0.5.29-character-switch'
+BODY = 'v0.5.29 更新内容\n\n- 修复自动换角时将蓝色头像误判为选中框，导致角色列表暂停的问题。\n- 补读被头像干扰的等级标签，避免跳过下一位符合条件的角色。\n- 同步近期蓝门各世界的角色名称和入口识别，以及窗口识别修复。\n- 已实测红门任务从检查点恢复、切换至 Go鬼冢并正常结算。'
 
 
 

@@ -11,7 +11,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 from urllib.parse import urlsplit
 
-CURRENT_VERSION = '0.5.28'
+CURRENT_VERSION = '0.5.29'
 MAX_PACKAGE = 200 * 1024 * 1024
 MAX_EXPANDED = 256 * 1024 * 1024
 DEFAULT_SETTINGS = {'manifest_url': '', 'public_key': '', 'auto_check': True}
