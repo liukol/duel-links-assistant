@@ -33,14 +33,17 @@ def roster_entries(image, ocr, settings, boxes=None):
         for y in anchors:
             for x in settings['column_centers']:
                 if any(abs(x-ox)<.026 and abs(y-oy)<.012 for ox,oy in occupied):continue
-                label=crop(image,[x-.010,y-.015,x+.032,y+.014])
-                label=label.resize((label.width*3,label.height*3))
-                text=ocr.single_line(label)
-                match=re.fullmatch(r'\s*(?:等?级)\s*[:：]?\s*(\d{1,2})\s*',str(text))
-                if not match or not 1<=int(match[1])<=60:continue
-                px=(x+.008-roi[0])*image.width;py=(y-roi[1])*image.height
-                points=np.array([[px-5,py-5],[px+5,py-5],[px+5,py+5],[px-5,py+5]])
-                boxes.append((points,'等级:'+match[1],.99))
+                # A tighter vertical crop can isolate labels from bright artwork.
+                for left, top, right, bottom in ((-.010,-.015,.032,.014), (-.017,-.010,.028,.010)):
+                    label=crop(image,[x+left,y+top,x+right,y+bottom])
+                    label=label.resize((label.width*3,label.height*3))
+                    text=ocr.single_line(label)
+                    match=re.fullmatch(r'\s*(?:等?级)\s*[:：]?\s*(\d{1,2})\s*',str(text))
+                    if not match or not 1<=int(match[1])<=60:continue
+                    px=(x+.008-roi[0])*image.width;py=(y-roi[1])*image.height
+                    points=np.array([[px-5,py-5],[px+5,py-5],[px+5,py+5],[px-5,py+5]])
+                    boxes.append((points,'等级:'+match[1],.99))
+                    break
     for points, text, confidence in boxes:
         match = re.search(r'(?:等级|级)[:：]?\s*(\d{1,2})(?!\d)', str(text))
         if not match or confidence < .8 or not 1 <= int(match[1]) <= 60:
@@ -57,19 +60,20 @@ def roster_entries(image, ocr, settings, boxes=None):
         art = crop(image, [x-.024,y+.026,x+.024,y+.098]).convert('L').resize((12,12))
         gray = np.asarray(art)
         fingerprint = hashlib.sha256(np.packbits(gray > gray.mean()).tobytes()).hexdigest()[:20]
-        hsv = cv2.cvtColor(np.asarray(crop(image,[x-.029,y-.012,x+.029,y+.113]).convert('RGB')),cv2.COLOR_RGB2HSV)
+        hsv = cv2.cvtColor(np.asarray(crop(image,[x-.034,y-.012,x+.034,y+.113]).convert('RGB')),cv2.COLOR_RGB2HSV)
         cyan = cv2.inRange(hsv,np.array([75,35,120]),np.array([110,255,255])) > 0
         horizontal = cyan.mean(axis=1)
-        # Cyan hair/art can resemble the horizontal selection glow. A real
-        # selected frame also runs along BOTH outer vertical edges.
-        sides = cyan[round(cyan.shape[0]*.15):round(cyan.shape[0]*.85)]
-        edge_width = max(2, round(image.width*.006))
-        framed_sides = (float(sides[:, :edge_width].mean()) > .15 and
-                        float(sides[:, -edge_width:].mean()) > .15)
-        # Horizontal borders survive the glow animation and exclude cyan
-        # leaking from the neighboring cell's vertical border.
-        selected = (framed_sides and float(horizontal[:max(2,round(image.height*.030))].max()) > .40 and
-                    float(horizontal[-max(2,round(image.height*.035)):].max()) > .40)
+        # Artwork can reach the inner border on both sides. The selection glow
+        # extends outside the portrait and forms a vertical line there.
+        sides = cyan[round(cyan.shape[0]*.19):round(cyan.shape[0]*.71)]
+        left_glow_width = max(1, round(image.width*.006))
+        right_edge_width = max(1, round(image.width*.011))
+        selected = (
+            float(sides[:, :left_glow_width].mean(axis=0).max()) > .55
+            and float(sides[:, -right_edge_width:].mean(axis=0).max()) > .45
+            and float(horizontal[:max(2,round(image.height*.030))].max()) > .40
+            and float(horizontal[-max(2,round(image.height*.035)):].max()) > .40
+        )
         level_hsv = cv2.cvtColor(np.asarray(crop(image,[x-.010,y-.012,x+.025,y+.010]).convert('RGB')),cv2.COLOR_RGB2HSV)
         gold = cv2.inRange(level_hsv,np.array([18,125,165]),np.array([38,255,255]))
         portrait=crop(image,[x-.024,y+.026,x+.024,y+.098]).convert('L').resize((24,32))
