@@ -920,6 +920,7 @@ class DuelAssistant:
         self.generic_roster_scrolls = 0
         self.reward_selection = None
         self.cleanup_reward_override = None
+        self.red_reward_override = None
         self.reward_selection_attempts = 0
         self.reward_bar_missing_samples = 0
         self.verified_gate_multiplier = None
@@ -1075,6 +1076,7 @@ class DuelAssistant:
         if self.roster_audit:
             self.roster_audit.interrupt(self)
         self.home_entry_pending = True
+        self.red_reward_override = None
         self.verified_gate_multiplier = None
         self.home_entry_started_at = time.monotonic()
         self.home_entry_reason = reason
@@ -1579,7 +1581,7 @@ class DuelAssistant:
         if gate_ready:
             # Gate preparation removes the bar; use only this navigation's
             # verified gate value, never a previous task's setting.
-            if self.verified_gate_multiplier == (self.active_gate,settings['value']):
+            if self.verified_gate_multiplier == (self.active_gate,self.effective_reward_multiplier()):
                 return False
             self.pause_with_diagnostic('gate_multiplier_not_verified')
             return True
@@ -1617,6 +1619,8 @@ class DuelAssistant:
     def effective_reward_multiplier(self):
         if self.cleanup_active and self.pending_wanderer and self.cleanup_reward_override is not None:
             return self.cleanup_reward_override
+        if not self.cleanup_active and self.active_gate == 'red' and self.red_reward_override is not None:
+            return self.red_reward_override
         return self.config.get('reward_multiplier',{}).get('value')
 
     def select_reward_multiplier(self,image,boxes):
@@ -1638,15 +1642,21 @@ class DuelAssistant:
                          for match in [re.search(r'奖励倍率[:：]([123])倍',str(label))] if match]
             if point is None and available and desired not in available:
                 lower = [value for value in available if value < desired]
-                if self.cleanup_active and self.pending_wanderer and lower:
+                wanderer = self.cleanup_active and self.pending_wanderer
+                red_gate = not self.cleanup_active and self.active_gate == 'red'
+                if (wanderer or red_gate) and lower:
                     fallback = max(lower)
                     words = [f'奖励倍率:{fallback}倍', f'奖励倍率：{fallback}倍']
                     fallback_point = text_target(precise, words, [.30,.07,.71,.90], image.size)
                     if fallback_point is not None:
-                        LOGGER.info('当前路人仅识别到倍率%s，本位使用%s倍，下一位重新尝试设定%s倍', available, fallback, desired)
-                        self.cleanup_reward_override = fallback
                         if self.perform_click(fallback_point, f'选择奖励倍率{fallback}倍'):
+                            if red_gate:
+                                self.red_reward_override = fallback
+                            else:
+                                self.cleanup_reward_override = fallback
                             self.reward_selection = fallback
+                            LOGGER.info('%s可选奖励倍率%s，本场使用%s倍，原设定%s倍',
+                                        '红门' if red_gate else '路人', available, fallback, desired)
                         return
                 LOGGER.warning('此决斗者仅支持奖励倍率%s；要求%s倍，返回HOME后暂停', available, desired)
                 self.diagnostic('reward_multiplier_unavailable')
@@ -1672,6 +1682,8 @@ class DuelAssistant:
         gate = self.config.get("gates", {}).get(kind, {})
         if not gate.get("enabled") or not gate.get("position"):
             return False
+        self.red_reward_override = None
+        self.verified_gate_multiplier = None
         exhausted = self.blue_exhausted_date if kind == "blue" else self.red_exhausted_date
         if exhausted == datetime.now().date().isoformat():
             return False
@@ -3320,6 +3332,8 @@ class DuelAssistant:
         if state == ScreenState.RESULT:
             if not self.result_counted:
                 self.result_counted = True
+                self.red_reward_override = None
+                self.verified_gate_multiplier = None
                 if self.owns_current_result():
                     self.duels_completed += 1
                 self.owned_duel_active = False

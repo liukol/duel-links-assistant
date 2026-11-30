@@ -5,9 +5,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from ui_theme import configure_dialog
 
-VERSION = 'v0.5.29 · 2026.11.30'
-NOTICE_ID = 'v0.5.29-character-switch'
-BODY = 'v0.5.29 更新内容\n\n- 修复自动换角时将蓝色头像误判为选中框，导致角色列表暂停的问题。\n- 补读被头像干扰的等级标签，避免跳过下一位符合条件的角色。\n- 同步近期蓝门各世界的角色名称和入口识别，以及窗口识别修复。\n- 已实测红门任务从检查点恢复、切换至 Go鬼冢并正常结算。'
+VERSION = 'v0.5.30 · 2026.11.30'
+NOTICE_ID = 'v0.5.30-red-reward-multiplier'
+BODY = 'v0.5.30 更新内容\n\n- 红门任务所设奖励倍率暂不可用时，选用当前可验证的最高较低倍率，下一场重新检查。'
 
 
 
