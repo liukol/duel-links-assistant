@@ -101,7 +101,7 @@ class UpdateUI:
         configure_dialog(dialog,self.root,600,460)
         footer = ttk.Frame(dialog, padding=14); footer.pack(side='bottom', fill='x')
         ttk.Label(dialog, text='发现新版本 v'+payload['version'].lstrip('v'), padding=16).pack(anchor='w')
-        text = tk.Text(dialog, wrap='word', bg='#151725', fg='#e9eaf6', relief='flat', padx=16, pady=12)
+        text = tk.Text(dialog, wrap='word', bg='#181816', fg='#f3ead9', relief='flat', padx=16, pady=12)
         scroll = ttk.Scrollbar(dialog, command=text.yview); scroll.pack(side='right', fill='y')
         text.configure(yscrollcommand=scroll.set); text.pack(fill='both', expand=True, padx=14)
         text.insert('1.0', payload.get('notes', '')+'\n\n下载大小：%.1f MB\n安装后自动重启，保留用户配置与背景。'%(payload['size']/1024/1024))

@@ -10,7 +10,7 @@ import time
 import tkinter as tk
 from tkinter import ttk, messagebox
 from pathlib import Path
-from ui_theme import Wallpaper, apply_theme
+from ui_theme import Wallpaper, apply_theme, style_title_bars
 import hotkey_settings as shortcuts
 from character_names import GATE_WORLDS, game_display_name, gate_characters, verify_character_name
 from release_notice import VERSION, show_notice
@@ -59,10 +59,11 @@ class AssistantUI:
         root.geometry(f'{width}x{height}+20+30')
         root.minsize(min(860,width), min(650,height))
         style = ttk.Style(); apply_theme(style)
-        root.configure(background='#191b2e')
-        footer = ttk.Frame(root, padding=(16, 10))
+        style_title_bars(root)
+        root.configure(background='#201f1d')
+        footer = ttk.Frame(root, padding=(16, 10), style='Footer.TFrame')
         footer.pack(side='bottom', fill='x')
-        viewport = tk.Canvas(root, background='#191b2e', highlightthickness=0, yscrollincrement=24)
+        viewport = tk.Canvas(root, background='#201f1d', highlightthickness=0, yscrollincrement=24)
         page_scroll = ttk.Scrollbar(root, orient='vertical', command=viewport.yview)
         page_scroll.pack(side='right', fill='y')
         viewport.pack(side='left', fill='both', expand=True)
@@ -78,22 +79,10 @@ class AssistantUI:
         root.bind('<MouseWheel>', scroll_page)
         self.wallpaper = Wallpaper(root, ROOT)
         self.wallpaper.shortcut_text=self.shortcut_text()
-        self.wallpaper.canvas = tk.Canvas(frame, height=105, background='#191b2e', highlightthickness=0)
+        self.wallpaper.canvas = tk.Canvas(frame, height=112, background='#201f1d', highlightthickness=0)
         self.wallpaper.canvas.pack(fill='x')
         self.wallpaper.canvas.bind('<Configure>', self.wallpaper.draw)
-        appearance = ttk.Frame(frame); appearance.pack(fill='x', pady=4)
-        ttk.Label(appearance, text='背景设置').pack(side='left')
-        ttk.Button(appearance, text='默认配色', command=self.wallpaper.restore).pack(side='right')
-        ttk.Button(appearance,text='快捷键',command=self.edit_shortcuts).pack(side='right',padx=5)
-        ttk.Button(appearance, text='导入背景', command=self.wallpaper.choose).pack(side='right', padx=5)
         self.wallpaper.install_background(viewport)
-        self.updates = UpdateUI(self, ROOT, frame)
-        self.opacity = tk.DoubleVar(value=self.wallpaper.opacity)
-        ttk.Label(appearance, text='遮罩').pack(side='left', padx=(12,3))
-        opacity_slider = ttk.Scale(appearance, from_=.55, to=1.0, variable=self.opacity, length=90,
-                                   command=lambda value:self.wallpaper.set_opacity(float(value)))
-        opacity_slider.pack(side='left')
-        opacity_slider.bind('<ButtonRelease-1>', lambda event:self.wallpaper.save())
         training = plan['character_training']
         self.target=tk.StringVar(value=str(training['target_level']))
         self.switch=tk.BooleanVar(value=training['switch_characters'])
@@ -107,10 +96,25 @@ class AssistantUI:
         ttk.Label(global_editor,text='切换次数（0不限）').pack(side='left',padx=6)
         ttk.Entry(global_editor,textvariable=self.test_switch_limit,width=5).pack(side='left')
         columns = ('kind','opponent','challenge','limit','duration','interval','reward')
+        self.status = tk.StringVar(value='就绪')
+        self.task_status = tk.StringVar(value='等待开始任务')
+        overview = tk.Frame(frame,bg='#302e29',padx=14,pady=9)
+        overview.pack(fill='x',before=global_editor,pady=(6,0))
+        tk.Label(overview,textvariable=self.task_status,bg='#302e29',fg='#f3ead9',
+                 font=('Microsoft YaHei UI',12,'bold'),anchor='w',wraplength=780).pack(fill='x')
+        tk.Label(overview,textvariable=self.status,bg='#302e29',fg='#d6cbb7',
+                 anchor='w',wraplength=780).pack(fill='x')
+        queue_bar=tk.Frame(frame,bg='#302e29')
+        queue_bar.pack(fill='x',pady=(8,0),before=global_editor)
+        tk.Label(queue_bar,text='任务队列',bg='#e3c48b',fg='#28251e',font=('Microsoft YaHei UI',11,'bold'),padx=14,pady=4).pack(side='left')
+        self.queue_count=tk.StringVar()
+        tk.Label(queue_bar,textvariable=self.queue_count,bg='#302e29',fg='#d6cbb7',padx=12).pack(side='right')
+
         self.table = ttk.Treeview(frame,columns=columns,show='headings',height=3,selectmode='browse')
         for name,label,width in zip(columns,('任务','蓝门对手','挑战等级','每轮场数','每轮分钟','清理间隔(分)','奖励倍率'),(85,145,82,78,78,88,72)):
             self.table.heading(name,text=label); self.table.column(name,width=width,anchor='center')
-        self.table.pack(fill='x',pady=10); self.table.bind('<<TreeviewSelect>>',self.select_task)
+        self.table.pack(fill='x',pady=(0,8),before=global_editor); self.table.bind('<<TreeviewSelect>>',self.select_task)
+        self.table.bind('<ButtonRelease-1>',lambda event: self.toggle_editor() if self.table.identify_row(event.y) and not self.editor_panel.winfo_manager() else None)
         editor=ttk.LabelFrame(frame,text='任务编辑',padding=10); editor.pack(fill='x')
         self.kind=tk.StringVar(value='刷蓝门')
         self.limit=tk.StringVar(value='10'); self.duration=tk.StringVar(value='0'); self.interval=tk.StringVar(value='30')
@@ -153,12 +157,46 @@ class AssistantUI:
         edits=ttk.Frame(frame); edits.pack(fill='x',pady=8); self.edit_buttons=[]
         for label,command in [('添加任务',self.add_task),('更新选中',self.update_task),('上移',lambda:self.move_task(-1)),('下移',lambda:self.move_task(1)),('删除选中',self.remove_task),('保存列表',self.save)]:
             button=ttk.Button(edits,text=label,command=command); button.pack(side='left',fill='x',expand=True,padx=(0,5)); self.edit_buttons.append(button)
-        settings_tabs=ttk.Notebook(frame); settings_tabs.pack(fill='x',pady=(4,8))
+        self.editor_panel = editor
+        self.editor_actions = edits
+        editor.pack_forget()
+        self.editor_toggle = ttk.Button(queue_bar,text='编辑任务',command=self.toggle_editor)
+        self.editor_toggle.pack(side='right',padx=4,pady=2)
+        self.tray = None
+        self.exit_dialog = None
+        self.settings_window = tk.Toplevel(root)
+        self.settings_window.withdraw()
+        self.settings_window.title('助手设置')
+        self.settings_window.configure(background='#201f1d')
+        self.settings_window.transient(root)
+        self.settings_window.protocol('WM_DELETE_WINDOW',self.settings_window.withdraw)
+        settings_tabs=ttk.Notebook(self.settings_window)
+        settings_tabs.pack(fill='both',expand=True,padx=10,pady=10)
+        ttk.Button(queue_bar,text='设置',command=self.open_settings).pack(side='right',padx=4,pady=2)
+
         task_page=ttk.Frame(settings_tabs,padding=12)
-        battle_page=ttk.Frame(settings_tabs,padding=12)
+        battle_page=ttk.LabelFrame(frame,text='战斗辅助',padding=(10,6))
+        battle_page.pack(fill='x',before=global_editor,pady=(0,6))
         display_page=ttk.Frame(settings_tabs,padding=12)
-        for page,title in ((task_page,'任务选项'),(battle_page,'战斗辅助'),(display_page,'显示与后台')):
+        appearance = ttk.Frame(display_page); appearance.pack(fill='x', pady=4)
+        ttk.Label(appearance, text='背景设置').pack(side='left')
+        ttk.Button(appearance, text='默认配色', command=self.wallpaper.restore).pack(side='right')
+        ttk.Button(appearance,text='快捷键',command=self.edit_shortcuts).pack(side='right',padx=5)
+        ttk.Button(appearance, text='导入背景', command=self.wallpaper.choose).pack(side='right', padx=5)
+        self.updates = UpdateUI(self, ROOT, display_page)
+        self.opacity = tk.DoubleVar(value=self.wallpaper.opacity)
+        ttk.Label(appearance, text='遮罩').pack(side='left', padx=(12,3))
+        opacity_slider = ttk.Scale(appearance, from_=.55, to=1.0, variable=self.opacity, length=90,
+                                   command=lambda value:self.wallpaper.set_opacity(float(value)))
+        opacity_slider.pack(side='left')
+        opacity_slider.bind('<ButtonRelease-1>', lambda event:self.wallpaper.save())
+        for page,title in ((task_page,'任务选项'),(display_page,'显示与后台')):
             settings_tabs.add(page,text=title)
+        def fit_settings_page(event=None):
+            page = settings_tabs.nametowidget(settings_tabs.select())
+            settings_tabs.configure(height=page.winfo_reqheight())
+        self.fit_settings_page = fit_settings_page
+        settings_tabs.bind('<<NotebookTabChanged>>',fit_settings_page)
         # Tab contents use native colors; no wallpaper redraw is necessary.
         options=ttk.Frame(task_page); options.pack(fill='x',pady=5)
         self.loop=tk.BooleanVar(value=plan['loop']); self.fast=tk.BooleanVar(value=plan['fast']); self.force_cleanup=tk.BooleanVar(value=force_cleanup)
@@ -219,23 +257,22 @@ class AssistantUI:
         self.assessment_summary=tk.StringVar(value=self.assessment_label())
         ttk.Label(custom_row,textvariable=self.assessment_summary).pack(side='left',padx=8)
         controls=footer
-        self.start_button=ttk.Button(controls,text='开始任务',style='Accent.TButton',command=self.start)
+        self.start_button=ttk.Button(controls,text='▶   开始任务',style='Accent.TButton',command=self.start)
         self.pause_button=ttk.Button(controls,text='暂停 / 恢复',command=self.pause,state='disabled')
         self.stop_button=ttk.Button(controls,text='停止任务',command=self.stop,state='disabled')
         for button in [self.start_button,self.pause_button,self.stop_button]: button.pack(side='left',fill='x',expand=True,padx=3)
-        self.status=tk.StringVar(value='就绪 · '+self.shortcut_text()); self.task_status=tk.StringVar(value='任务列表可添加、修改、排序和保存')
         self.character=tk.StringVar(value='角色：等待游戏确认'); self.stats=tk.StringVar()
         self.gems=tk.StringVar(value='升级钻石：等待角色扫描（仅统计角色升级奖励）')
         panel=ttk.LabelFrame(frame,text='运行状态',padding=10); panel.pack(fill='x')
-        for var in [self.status,self.task_status,self.character,self.stats,self.gems]: ttk.Label(panel,textvariable=var,wraplength=840).pack(anchor='w',pady=2)
+        for var in [self.character,self.stats,self.gems]: ttk.Label(panel,textvariable=var,wraplength=840).pack(anchor='w',pady=2)
         ttk.Label(frame,text='运行日志').pack(anchor='w',pady=(8,2))
         logs=ttk.Frame(frame); logs.pack(fill='both',expand=True)
-        self.log=tk.Text(logs,height=9,wrap='word',state='disabled',font=('Consolas',10), background='#151725', foreground='#c4d5f2', insertbackground='white', relief='flat')
+        self.log=tk.Text(logs,height=9,wrap='word',state='disabled',font=('Consolas',10), background='#181816', foreground='#d6cbb7', insertbackground='white', relief='flat')
         scrollbar=ttk.Scrollbar(logs,command=self.log.yview); self.log.configure(yscrollcommand=scrollbar.set)
         self.log.pack(side='left',fill='both',expand=True); scrollbar.pack(side='right',fill='y')
         handler=QueueHandler(self.events); logging.getLogger().setLevel(logging.INFO); logging.getLogger().addHandler(handler)
         file_handler=logging.FileHandler(ROOT/'diagnostics/gui.log',encoding='utf-8'); file_handler.setFormatter(handler.formatter); logging.getLogger().addHandler(file_handler)
-        self.refresh(); root.protocol('WM_DELETE_WINDOW',self.close); root.after(100,self.drain)
+        self.refresh(); root.protocol('WM_DELETE_WINDOW',self.ask_exit); root.after(100,self.drain)
         root.bind('<Tab>', lambda event:'break' if 'Tab' in self.shortcuts.values() else None)
         root.after(80,self.poll_shortcuts)
         root.after(250,self.poll_animation_speed)
@@ -419,6 +456,7 @@ class AssistantUI:
         except Exception as error:
             messagebox.showerror('切换游戏屏幕失败',str(error),parent=self.root)
     def refresh(self,selected=None):
+        self.queue_count.set(f'共 {len(self.tasks)} 项')
         self.table.delete(*self.table.get_children())
         for i,t in enumerate(self.tasks):
             cleanup=t['kind']=='cleanup'
@@ -467,6 +505,14 @@ class AssistantUI:
             self.editor_widgets[key].configure(state='disabled' if cleanup or (boss and key!='limit') else 'normal')
         self.editor_widgets['interval'].configure(state='normal' if cleanup else 'disabled')
         self.reward_widget.configure(state='disabled' if boss else 'readonly')
+    def toggle_editor(self):
+        if self.editor_panel.winfo_manager():
+            self.editor_panel.pack_forget()
+            self.editor_toggle.configure(text='编辑任务')
+        else:
+            self.editor_panel.pack(fill='x',before=self.editor_actions)
+            self.editor_toggle.configure(text='收起编辑')
+
     def select_task(self,event=None):
         i=self.selected()
         if i is None:return
@@ -491,9 +537,16 @@ class AssistantUI:
             task['gate_target'] = {'world':world, 'character':character}
         validate_plan({'loop':self.loop.get(),'fast':self.fast.get(),'tasks':[task]}); return task
     def add_task(self):
+        if not self.editor_panel.winfo_manager():
+            self.toggle_editor()
+            self.editor_widgets['kind'].focus_set()
+            return
         try:self.tasks.append(self.edited()); self.refresh(len(self.tasks)-1)
         except (ValueError,StopIteration) as e:messagebox.showerror('任务参数',str(e))
     def update_task(self):
+        if not self.editor_panel.winfo_manager():
+            self.toggle_editor()
+            return
         i=self.selected()
         if i is None:return
         try:self.tasks[i]=self.edited(); self.refresh(i)
@@ -629,6 +682,62 @@ class AssistantUI:
             if self.runner.controls.paused:self.runner.controls.quit_requested=True
             else:self.runner.stop_requested=True
         self.status.set('当前战斗结算后结束并统计；'+self.shortcuts['stop']+'立即停止')
+    def open_settings(self):
+        self.settings_window.update_idletasks()
+        self.fit_settings_page()
+        self.settings_window.deiconify()
+        self.settings_window.lift()
+        self.settings_window.focus_set()
+
+    def restore_from_tray(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        if self.tray:self.tray.hide()
+
+    def minimize_to_tray(self):
+        try:
+            from tray_icon import TrayIcon
+            if self.tray is None:
+                self.tray = TrayIcon(self.root, ROOT/'assets/app.ico', self.restore_from_tray, self.exit_from_tray)
+            self.tray.show()
+        except Exception as error:
+            messagebox.showerror('托盘图标创建失败',str(error),parent=self.root)
+            return
+        self.settings_window.withdraw()
+        self.root.withdraw()
+
+    def exit_from_tray(self):
+        self.restore_from_tray()
+        self.close()
+
+    def ask_exit(self):
+        if self.closing:return
+        if self.exit_dialog and self.exit_dialog.winfo_exists():
+            self.exit_dialog.lift()
+            return
+        win = self.exit_dialog = tk.Toplevel(self.root)
+        win.title('关闭助手')
+        win.transient(self.root)
+        box=ttk.Frame(win,padding=18)
+        box.pack(fill='both',expand=True)
+        ttk.Label(box,text='关闭窗口后如何处理？',style='Section.TLabel').pack(anchor='w')
+        ttk.Label(box,text='最小化到托盘时，当前任务会继续运行。').pack(anchor='w',pady=(6,16))
+        buttons=ttk.Frame(box)
+        buttons.pack(fill='x')
+        def choose(action):
+            win.destroy()
+            action()
+        tray_button=ttk.Button(buttons,text='最小化到托盘',style='Accent.TButton',command=lambda:choose(self.minimize_to_tray))
+        tray_button.pack(side='left',padx=(0,6))
+        ttk.Button(buttons,text='直接退出',command=lambda:choose(self.close)).pack(side='left')
+        ttk.Button(buttons,text='取消',command=win.destroy).pack(side='right',padx=(6,0))
+        win.bind('<Escape>',lambda event:win.destroy())
+        win.update_idletasks()
+        win.geometry(f'+{self.root.winfo_rootx()+(self.root.winfo_width()-win.winfo_width())//2}+{self.root.winfo_rooty()+(self.root.winfo_height()-win.winfo_height())//2}')
+        win.grab_set()
+        tray_button.focus_set()
+
     def close(self):
         self.reliability.cancel_launch()
         self.reliability.cancel_completion()
@@ -637,6 +746,9 @@ class AssistantUI:
             messagebox.showinfo('安装虚拟屏幕','安装尚未完成，请先处理 Windows 安装提示或取消安装。',parent=self.root)
             return
         self.reset_animation_speed()
+        if self.tray:
+            self.tray.close()
+            self.tray = None
         self.closing=True
         if self.runner:self.runner.controls.quit_requested=True
     def drain(self):
@@ -699,8 +811,10 @@ class AssistantUI:
         self.root.after(100,self.drain)
 
 def main():
-    parser=argparse.ArgumentParser();parser.add_argument('--config',type=Path,default=ROOT/'config.json');parser.add_argument('--autostart',action='store_true');parser.add_argument('--skip-initial-cleanup',action='store_true');parser.add_argument('--resume-boss-duels',type=int,default=0);parser.add_argument('--update-healthcheck',type=Path);parser.add_argument('--idle-pve',action='store_true');args=parser.parse_args()
+    parser=argparse.ArgumentParser();parser.add_argument('--config',type=Path,default=ROOT/'config.live.json');parser.add_argument('--autostart',action='store_true');parser.add_argument('--skip-initial-cleanup',action='store_true');parser.add_argument('--resume-boss-duels',type=int,default=0);parser.add_argument('--update-healthcheck',type=Path);parser.add_argument('--idle-pve',action='store_true');args=parser.parse_args()
     if not 0 <= args.resume_boss_duels <= 10000:parser.error('续跑场数必须为0～10000')
+    from launcher_payload import ensure_launcher
+    ensure_launcher(ROOT)
     (ROOT/'diagnostics').mkdir(exist_ok=True);root=tk.Tk();AssistantUI(root,args.config,args.autostart,not args.skip_initial_cleanup,args.resume_boss_duels,args.idle_pve)
     if args.update_healthcheck: root.after(500, lambda: args.update_healthcheck.write_text('ready',encoding='utf-8'))
     root.mainloop()

@@ -5,9 +5,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from ui_theme import configure_dialog
 
-VERSION = 'v0.5.30 · 2026.11.30'
-NOTICE_ID = 'v0.5.30-red-reward-multiplier'
-BODY = 'v0.5.30 更新内容\n\n- 红门任务所设奖励倍率暂不可用时，选用当前可验证的最高较低倍率，下一场重新检查。'
+VERSION = 'v0.5.31 · 2026.12.01'
+NOTICE_ID = 'v0.5.31'
+BODY = '主窗口集中显示任务队列、运行状态和战斗辅助，任务编辑按需展开。设置窗口按内容调整高度，统一黑金配色和深色标题栏。关闭时可选择最小化到托盘或退出。'
 
 
 
@@ -32,17 +32,17 @@ def show_notice(root, path, on_closed):
     popup = tk.Toplevel(root)
     popup.title('版本更新公告')
     popup.transient(root)
-    popup.configure(background='#191b2e')
+    popup.configure(background='#201f1d')
     configure_dialog(popup,root,580,440,(460,380))
-    tk.Label(popup, text='决斗链接助手 · 更新公告', bg='#191b2e', fg='#ffffff',
+    tk.Label(popup, text='决斗链接助手 · 更新公告', bg='#201f1d', fg='#f3ead9',
              font=('Microsoft YaHei UI', 17, 'bold')).pack(anchor='w', padx=24, pady=(22, 6))
-    tk.Label(popup, text=VERSION, bg='#191b2e', fg='#c4b5fd',
+    tk.Label(popup, text=VERSION, bg='#201f1d', fg='#e3c48b',
              font=('Microsoft YaHei UI', 11)).pack(anchor='w', padx=24, pady=(0, 14))
-    footer = tk.Frame(popup, bg='#191b2e')
+    footer = tk.Frame(popup, bg='#201f1d')
     footer.pack(side='bottom', fill='x', padx=24, pady=18)
-    body = tk.Frame(popup, bg='#191b2e')
+    body = tk.Frame(popup, bg='#201f1d')
     body.pack(fill='both', expand=True, padx=24)
-    text = tk.Text(body, wrap='word', bg='#151725', fg='#e9eaf6', relief='flat',
+    text = tk.Text(body, wrap='word', bg='#181816', fg='#f3ead9', relief='flat',
                    font=('Microsoft YaHei UI', 10), padx=14, pady=12, spacing3=6)
     scroll = ttk.Scrollbar(body, command=text.yview)
     text.configure(yscrollcommand=scroll.set)
