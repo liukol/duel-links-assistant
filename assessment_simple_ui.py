@@ -37,13 +37,13 @@ class AssessmentEditor:
         original=validate_profile(profile or default_profile())
         self.rows=copy.deepcopy(original['rows']);self.edit_index=None;self.loading=False;self.dirty=False
         self.window=win=tk.Toplevel(parent);win.title('自定义结算词条')
-        configure_dialog(win,parent,580,520,(480,440))
+        configure_dialog(win,parent,600,540,(550,445))
         self.enabled=tk.BooleanVar(value=original['enabled'])
         ttk.Checkbutton(win,text='启用自定义结算',variable=self.enabled,command=self.apply).pack(anchor='w',padx=16,pady=(12,6))
         box=ttk.Frame(win);box.pack(fill='both',expand=True,padx=16,pady=6)
-        self.table=ttk.Treeview(box,columns=('name','value'),show='headings',selectmode='browse',height=9)
+        self.table=ttk.Treeview(box,columns=('name','value'),show='headings',selectmode='browse',height=2)
         for column,label,width in [('name','词条',280),('value','数值',150)]:
-            self.table.heading(column,text=label);self.table.column(column,width=width,minwidth=70)
+            self.table.heading(column,text=label);self.table.column(column,width=width,minwidth=70,anchor="center")
         scrollbar=ttk.Scrollbar(box,command=self.table.yview);self.table.configure(yscrollcommand=scrollbar.set)
         self.table.pack(side='left',fill='both',expand=True);scrollbar.pack(side='right',fill='y')
         self.table.bind('<<TreeviewSelect>>',self.select)

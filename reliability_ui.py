@@ -34,11 +34,12 @@ class ReliabilityUI:
             messagebox.showinfo('任务设置', '请先停止任务，再调整预设和结束条件。', parent=self.root); return
         if self.window and self.window.winfo_exists(): self.window.lift(); return
         win = self.window = tk.Toplevel(self.root); win.title('任务设置')
-        configure_dialog(win, self.root, 570, 450, (520, 420))
+        configure_dialog(win, self.root, 550, 410, (520, 391))
         box = ttk.Frame(win, padding=20); box.pack(fill='both', expand=True)
+        box.columnconfigure(1,weight=1)
         ttk.Label(box, text='任务预设', style='Muted.TLabel').grid(row=0, column=0, sticky='w', pady=8)
         selection = tk.StringVar(value='每日清理')
-        ttk.Combobox(box, textvariable=selection, values=('每日清理','活动 Boss','角色练级'), state='readonly', width=18).grid(row=0,column=1,sticky='w')
+        ttk.Combobox(box, textvariable=selection, values=('每日清理','活动 Boss','角色练级'), state='readonly', width=18).grid(row=0,column=1,sticky='ew',padx=10,pady=4)
         def use_preset():
             try:
                 plan = preset(selection.get(), self.app.snapshot())
@@ -56,16 +57,16 @@ class ReliabilityUI:
         duels = tk.StringVar(value=str(self.limits['duels']))
         for row, title, var in ((1,'总耗时（分钟）',minutes),(2,'累计结算（场）',duels)):
             ttk.Label(box,text=title).grid(row=row,column=0,sticky='w',pady=9)
-            ttk.Entry(box,textvariable=var,width=20).grid(row=row,column=1,sticky='w')
+            ttk.Entry(box,textvariable=var,width=20).grid(row=row,column=1,sticky='ew',padx=10,pady=4)
             ttk.Label(box,text='0 不限',style='Muted.TLabel').grid(row=row,column=2)
         ttk.Label(box,text='满足任一条件后，完成当前战斗再停止；耗时包含等待与暂停。',style='Muted.TLabel',wraplength=480).grid(row=3,column=0,columnspan=3,sticky='w',pady=8)
         actions = {'通知':'notify','关闭游戏':'close_game','电脑睡眠':'sleep'}
         action = tk.StringVar(value=next(k for k,v in actions.items() if v==self.limits['on_complete']))
         ttk.Label(box,text='完成后').grid(row=4,column=0,sticky='w',pady=9)
-        ttk.Combobox(box,textvariable=action,values=list(actions),state='readonly',width=18).grid(row=4,column=1,sticky='w')
+        ttk.Combobox(box,textvariable=action,values=list(actions),state='readonly',width=18).grid(row=4,column=1,sticky='ew',padx=10,pady=4)
         enabled = tk.BooleanVar(value=self.recovery['enabled']); attempts=tk.StringVar(value=str(self.recovery['attempts']))
         ttk.Checkbutton(box,text='异常自动恢复',variable=enabled).grid(row=5,column=0,sticky='w',pady=10)
-        ttk.Spinbox(box,textvariable=attempts,from_=1,to=10,width=18).grid(row=5,column=1,sticky='w')
+        ttk.Spinbox(box,textvariable=attempts,from_=1,to=10,width=18).grid(row=5,column=1,sticky='ew',padx=10,pady=4)
         ttk.Label(box,text='最多重试次数').grid(row=5,column=2)
         ttk.Label(box,text='等级目标使用主界面的角色训练设置。关闭游戏或睡眠前有 30 秒可取消。',style='Muted.TLabel',wraplength=480).grid(row=6,column=0,columnspan=3,sticky='w',pady=10)
         def save():

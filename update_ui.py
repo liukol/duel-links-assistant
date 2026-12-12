@@ -10,7 +10,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 import online_update as update
-from ui_theme import configure_dialog
+from ui_theme import configure_dialog, px
 
 
 class UpdateUI:
@@ -23,7 +23,7 @@ class UpdateUI:
         self.cancel_download = threading.Event()
         self.status = tk.StringVar(value='在线更新：未配置服务' if not self.settings['manifest_url'] else '当前版本 v'+update.CURRENT_VERSION)
         bar = ttk.Frame(parent); bar.pack(fill='x', pady=4)
-        ttk.Label(bar, textvariable=self.status).pack(side='left')
+        ttk.Label(bar, textvariable=self.status,wraplength=px(parent,175),style='Muted.TLabel').pack(side='left')
         ttk.Button(bar, text='更新设置', command=self.settings_dialog).pack(side='right')
         ttk.Button(bar, text='检查更新', command=lambda: self.check(True)).pack(side='right', padx=5)
         self.cancel_button = ttk.Button(bar, text='取消下载', command=self.cancel_current_download, state='disabled')
@@ -35,7 +35,10 @@ class UpdateUI:
         if self.app.closing or self.busy: return
         try:
             result = json.loads((self.directory/'update_result.json').read_text(encoding='utf-8'))
-            self.status.set(result['message'][:100])
+            if result.get('ok'):
+                self.status.set('已更新至 v'+update.CURRENT_VERSION)
+            else:
+                self.status.set(result['message'][:100])
         except (OSError, ValueError, KeyError, TypeError): pass
 
     def running(self):
@@ -101,7 +104,7 @@ class UpdateUI:
         configure_dialog(dialog,self.root,600,460)
         footer = ttk.Frame(dialog, padding=14); footer.pack(side='bottom', fill='x')
         ttk.Label(dialog, text='发现新版本 v'+payload['version'].lstrip('v'), padding=16).pack(anchor='w')
-        text = tk.Text(dialog, wrap='word', bg='#181816', fg='#f3ead9', relief='flat', padx=16, pady=12)
+        text = tk.Text(dialog, wrap='word', bg='#121e32', fg='#edf5ff', relief='flat', padx=16, pady=12)
         scroll = ttk.Scrollbar(dialog, command=text.yview); scroll.pack(side='right', fill='y')
         text.configure(yscrollcommand=scroll.set); text.pack(fill='both', expand=True, padx=14)
         text.insert('1.0', payload.get('notes', '')+'\n\n下载大小：%.1f MB\n安装后自动重启，保留用户配置与背景。'%(payload['size']/1024/1024))

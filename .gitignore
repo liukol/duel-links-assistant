@@ -15,6 +15,7 @@ local_tools/
 *.pem
 *.key
 assets/*.png
+!assets/blue_eyes.png
 config.live.json
 config.local.json
 progress.json

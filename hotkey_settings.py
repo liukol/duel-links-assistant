@@ -35,15 +35,16 @@ def show_dialog(parent,settings,on_save):
     import tkinter as tk
     from tkinter import ttk,messagebox
     from ui_theme import configure_dialog
-    win=tk.Toplevel(parent);win.title('快捷键设置');configure_dialog(win,parent,500,280,(460,260))
+    win=tk.Toplevel(parent);win.title('快捷键设置');configure_dialog(win,parent,470,245,(450,218))
     box=ttk.Frame(win,padding=20);box.pack(fill='both',expand=True)
     ttk.Label(box,text='开始 / 暂停 / 恢复共用一个快捷键。',style='Muted.TLabel').grid(row=0,column=0,columnspan=3,sticky='w',pady=(0,16))
+    box.columnconfigure(1,weight=1)
     values={}
     modifiers=('无','Ctrl','Alt','Shift','Ctrl+Alt','Ctrl+Shift','Alt+Shift','Ctrl+Alt+Shift')
     for row,(action,label) in enumerate((('toggle','开始 / 暂停'),('stop','立即停止')),1):
         mods,key=parse(settings[action]);m=tk.StringVar(value='+'.join(mods) or '无');k=tk.StringVar(value=key);values[action]=(m,k)
         ttk.Label(box,text=label).grid(row=row,column=0,sticky='w',padx=(0,14),pady=8)
-        ttk.Combobox(box,textvariable=m,values=modifiers,state='readonly',width=17).grid(row=row,column=1,padx=5)
+        ttk.Combobox(box,textvariable=m,values=modifiers,state='readonly',width=17).grid(row=row,column=1,padx=5,pady=5,sticky='ew')
         ttk.Combobox(box,textvariable=k,values=list(KEYS),state='readonly',width=10).grid(row=row,column=2,padx=5)
     def defaults():
         for action,(m,k) in values.items():m.set('无');k.set(DEFAULTS[action])
@@ -53,7 +54,7 @@ def show_dialog(parent,settings,on_save):
         win.destroy()
     footer=ttk.Frame(box);footer.grid(row=3,column=0,columnspan=3,sticky='ew',pady=(18,0))
     ttk.Button(footer,text='恢复默认',command=defaults).pack(side='left')
-    ttk.Button(footer,text='保存',command=accept).pack(side='right')
+    ttk.Button(footer,text='保存',style='Accent.TButton',command=accept).pack(side='right')
     ttk.Button(footer,text='取消',command=win.destroy).pack(side='right',padx=6)
     win.bind('<Escape>',lambda e:win.destroy());win.grab_set()
     return win
