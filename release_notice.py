@@ -5,9 +5,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from ui_theme import configure_dialog, px
 
-VERSION = 'v0.5.32 · 2026.12.12'
-NOTICE_ID = 'v0.5.32'
-BODY = '全新青眼白龙主题。双击队列任务即可编辑，战斗辅助和角色训练常驻右侧。运行记录分项显示场次、切换次数和耗时，设置中可导入自定义横幅。'
+VERSION = 'v0.5.33 · 2026.12.13'
+NOTICE_ID = 'v0.5.33'
+BODY = '新增游城十代角色对战和收益分析，优化融合、连锁、攻击选点和任务中断恢复。角色对战需要游戏保持前台，含此任务的队列会关闭战斗辅助、动画加速和角色扫描。'
 
 
 def should_show(path):

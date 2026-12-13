@@ -125,11 +125,13 @@ def card_matches(frame,hand=False):
             y+=y0+sample.shape[0]//2
             if hand:
                 if not 889<=y<=929:continue
-            elif abs(y-638)>9 and abs(y-757)>9:continue
+            elif (abs(y-638)>9 and abs(y-757)>9) or min(abs(x-mid) for mid in (545,652,759,866,973,1080))>14:continue
             found.append((score,name,x,y))
         if hand:
             # With six cards only the left portion of each illustration is visible.
-            left=pattern[12:-12,4:39]
+            # On the right of a five-card fan the adjacent card covers
+            # the last two columns of Raigeki Break's visible artwork.
+            left=pattern[12:-12,5:37] if name=='trap' else pattern[12:-12,4:39]
             scores=cv2.matchTemplate(view,left,cv2.TM_CCOEFF_NORMED)
             for _ in range(3):
                 _,score,_,(x,y)=cv2.minMaxLoc(scores)
@@ -146,7 +148,9 @@ def card_matches(frame,hand=False):
 def phase_visible(frame):
     a=np.array(frame.crop((1087,603,1130,645)),dtype=float)
     r,g,b=a.transpose(2,0,1)
-    return ((b-r>44)&(g>85)).mean()>.24 and (np.minimum(r,g)>190).mean()>.06
+    # Attack flashes can be blue and white but lack the dark arrow outline.
+    return (((b-r>44)&(g>85)).mean()>.24 and (np.minimum(r,g)>190).mean()>.06
+            and (a.max(axis=2)<180).mean()>.10)
 
 
 def phase_button(frame, turn, battle):
@@ -169,16 +173,20 @@ def placement(frame,reader):
     if gold.mean()<.028:return False
     msg=line(frame,reader,(625,300,1000,339),.55)
     if '选择' not in msg or '状态' not in msg:return False
-    for y in (512,680):
+    for y in (566,680,466):
         for x in (813,709,917):
-            if gold[y-508:y-386,x-695:x-609].mean()>.13:
+            if y==466 and x==813:continue
+            row=gold[max(0,y-447-40):y-447+40]
+            left=row[:,x-652-45:x-652-26]
+            right=row[:,x-652+26:x-652+45]
+            if min(left.mean(axis=0).max(),right.mean(axis=0).max())>.68:
                 return px(x,y),'选择高亮空位'
     return None
 
 
 def field_stats(frame,reader,enemy=False):
-    # Read printed ATK in the three lanes, independent of mat and card frame.
-    lanes=[(x,329) for x in (714,813,912)] if enemy else [
+    # Enemy ATK appears above a card, including in the two shared zones.
+    lanes=[(714,329),(813,329),(912,329),(714,425),(912,425)] if enemy else [
         (x,y) for y in (508,607) for x in (714,813,912)]
     for x,y in lanes:
         text=line(frame,reader,(x-48,y-12,x+48,y+12),.60)
@@ -228,24 +236,38 @@ def can_finish(frame,reader):
     # Shared extra zones may be occupied by the opponent. Only count
     # friendly ATK labels below a card and exclude visible enemy extra units.
     for x in (714,912):
-        if re.search(r'(?:[AR]TK|DEF)\d',line(frame,reader,(x-48,417,x+48,441),.55)):
+        if re.search(r'(?:[AR]TK|DEF)\d',line(frame,reader,(x-48,413,x+48,437),.55)):
             return False
     return True
 
 
-def target_slot(frame,reader,power):
+def attack_arrow(frame,x,y):
+    """Count a narrow red trail leaving a face-up card, outside its art."""
+    a=np.asarray(frame.crop((x-44,y+96,x+44,y+111)),dtype=np.int16)
+    red,g,b=a.transpose(2,0,1)
+    widths=((red>100)&(red>g+42)&(red>b+42)).sum(axis=1)
+    return np.count_nonzero((widths>=6)&(widths<=26))>=9
+
+
+def target_slot(frame,reader,power,*,strongest=False,intercept=False):
     """Match a face-up attacker to its portrait in the legal target list."""
     import cv2
     if not power:return None
-    enemies=sorted(field_stats(frame,reader,True))
-    for strength,(x,_) in enemies:
-        if strength>=power:break
+    enemies=sorted(field_stats(frame,reader,True),reverse=strongest)
+    if intercept and len(enemies)>1:
+        enemies.sort(key=lambda item:attack_arrow(frame,*item[1]),reverse=True)
+    for strength,(x,y) in enemies:
+        if strength>=power:continue
         # Opposing cards are upside down on the mat and upright in the grid.
         # Use the centre of the artwork to avoid highlight borders and labels.
-        tile=np.asarray(frame.crop((x-17,356,x+17,390)))
+        tile=np.asarray(frame.crop((x-17,y+27,x+17,y+61)))
         if tile.std()<20:continue
         slots=[]
-        reverse=np.asarray(frame.crop((x-17,373,x+17,401)))[::-1,::-1]
+        reverse=np.asarray(frame.crop((x-17,y+44,x+17,y+72)))[::-1,::-1]
+        # Level and Xyz material icons can occlude the upper artwork.
+        # Compare a second strip below the icons at the observed scales.
+        strip=reverse[2:-6]
+        probes=[cv2.resize(strip,(n,round(n*20/34))) for n in (34,36,38)] if strip.std()>25 else []
         for mid in (545,652,759,866,973,1080):
             box=np.asarray(frame.crop((mid-36,600,mid+36,673)))
             score=max(float(cv2.matchTemplate(box,cv2.resize(tile,(n,n)),cv2.TM_CCOEFF_NORMED).max())
@@ -253,6 +275,8 @@ def target_slot(frame,reader,power):
             if reverse.std()>20:
                 rotated=max(float(cv2.matchTemplate(box,cv2.resize(reverse,(n,round(n*.84))),cv2.TM_CCOEFF_NORMED).max()) for n in (36,37,38))
                 if rotated>.70:score=max(score,rotated+.08)
+            for probe in probes:
+                score=max(score,float(cv2.matchTemplate(box,probe,cv2.TM_CCOEFF_NORMED).max()))
             slots.append((score,mid))
         score,mid=max(slots)
         if score>.78 and score-sorted(slots)[-2][0]>.07:return px(mid,639)
@@ -325,18 +349,27 @@ class Jaden:
         self.attacked=set()
         self.materials=[]
         self.fusion_type=None
+        self.fusion_turn=None
+        self.contact=False
         self.waiting=False
 
     def begin(self,turn):
         self.turn=turn
+        self.contact=False
         self.draw_clicks={}
         self.last_animation=None
         self.state='scan'
         self.tried.clear()
         self.attacked.clear()
+        self.menu_attempts={}
+        self.pending_attacker=None
+        self.auto_target=False
         self.summoned=False
         self.attack_power=0
+        self.bounce=False
         self.empty_checks=0
+        self.phase_time=None
+        self.earth_checked=False
         self.position_checked=False
         self.position_tried=set()
         self.target=None
@@ -351,7 +384,7 @@ class Jaden:
                     return px(922,548),'确认新宇侠效果'
                 if '继续攻击' in prompt and '倒回' in prompt:
                     enemies=list(field_stats(frame,reader,True))
-                    if enemies and min(enemies)[0]>=getattr(self,'attack_power',0):
+                    if enemies and min(enemies)[0]>=getattr(self,'attack_power',0) and not getattr(self,'bounce',False):
                         self.state='battle'
                         return px(706,548),'倒回取消攻击'
                     self.state='attack_target'
@@ -432,7 +465,7 @@ class Jaden:
                 return None
             slots=legal_enemy_slots(frame)
             if slots:
-                pos=target_slot(frame,reader,100000) if self.effect!='cyclone' else None
+                pos=target_slot(frame,reader,100000,strongest=True,intercept=self.effect=='trap') if self.effect!='cyclone' else None
                 if pos and any(abs(px(x,y)[0]-pos[0])<.02 and y==639 for x,y in slots):
                     return pos,'干扰对手怪兽'
                 return px(*slots[0]),'选择对手卡片'
@@ -440,7 +473,7 @@ class Jaden:
                 self.effect=None
                 return px(515,927),'取消未核实目标'
             return None
-        if not any(k in title for k in ('选择','素材','墓地','召唤','攻击对象','送去','返回卡组','展示','出示','加入手牌')):
+        if not any(k in title for k in ('选择','素材','墓地','召唤','攻击对象','送去','返回卡组','放回卡组','回到卡组','返回牌组','展示','出示','加入手牌')):
             return False
         if ok in ('确定','确认','决定') and blue_ratio(frame,(681,876,944,926))>.61:
             self.state='scan'
@@ -450,8 +483,10 @@ class Jaden:
         # artwork below it can still belong to a card on the field.
         if ok not in ('确定','确认','决定'):return None
         if self.waiting and time.monotonic()-self.action_time<1.5:return None
+        if '任意效果' in title and card_side(frame,545,639)=='own':
+            return px(545,639),'选择可发动效果'
         if '攻击对象' in title:
-            target=target_slot(frame,reader,getattr(self,'attack_power',0))
+            target=target_slot(frame,reader,100000 if getattr(self,'bounce',False) else getattr(self,'attack_power',0))
             if target:return target,'选择低攻击力目标'
             if ok in ('确定','确认') and np.asarray(frame.crop((516,600,577,687))).std()>40:
                 return px(545,639),'选择攻击对象'
@@ -461,6 +496,10 @@ class Jaden:
             order=['brave','earth','rainbow','storm','magma','chaos','god']
             self.materials=[]
             label='选择融合怪兽'
+        elif self.contact and any(k in title for k in ('素材','移回其拥有者','返回卡组','放回卡组','回到卡组','返回牌组')):
+            order=['neos','mole','alias','gardna'] if self.fusion_type=='earth' else ['neos','gardna','alias','mole']
+            order=[k for k in order if k not in self.materials]+self.materials
+            label='选择融合素材'
         elif '墓地' in title and any(k in title for k in ('放置','场上','特殊召唤')):
             order=['brave','neos','gardna','alias','mole']
             label='从墓地返回场上'
@@ -527,6 +566,24 @@ class Jaden:
         def button(choices,rect=(475,553,1150,932)):
             boxes=region(frame,reader,rect)
             return text_target(boxes,choices,[.29,.2,.712,.99],frame.size,.65)
+        # During the slide into battle the previous phase buttons can
+        # remain visible after the heading changes. Let that menu close.
+        if self.phase_time is not None:
+            if not phase_visible(frame) and time.monotonic()-self.phase_time<1.45:
+                return None
+            self.phase_time=None
+        if self.state=='earth_menu':
+            title=line(frame,reader,(584,232,980,268),.55)
+            if re.search('大地新[宇字]侠',title):
+                point=button(['发动效果','发动'],(626,681,1002,796))
+                if point:
+                    self.state='scan'
+                    self.effect='earth'
+                    self.discard=False
+                    return point,'发动大地新宇侠'
+            if time.monotonic()-self.action_time<.95:return None
+            self.state='scan'
+            return (.69,.5),'收起未核实的怪兽菜单'
         if self.state=='end':
             yes=button(['是','确定','确认'],(565,465,1070,795))
             if yes:return yes,'确认结束回合'
@@ -549,10 +606,17 @@ class Jaden:
             if action=='summon' and '召唤' in label and '上级' not in label:
                 self.summoned=True
                 return px(754,715),'通常召唤 · '+name
-            if action=='fusion' and '发动' in label and ('新宇结合' in title or '新宇融合' in title):
+            if action=='fusion' and name=='instant' and '发动' in label and '奇迹接触' in title:
                 self.fusion_type=None
+                self.materials=[]
+                self.contact=True
+                return px(754,715),'发动奇迹接触'
+            if action=='fusion' and name=='fusion' and '发动' in label and ('新宇结合' in title or '新宇融合' in title):
+                self.fusion_type=None
+                self.contact=False
+                self.fusion_turn=turn
                 return px(754,715),'发动新宇结合'
-            if action=='support' and '发动' in label and ('之书' if name=='book' else '旋风') in title:
+            if action=='support' and '发动' in label and (('之书' in title) if name=='book' else any(k in title for k in ('旋风','气旋'))):
                 self.effect=name
                 self.discard=False
                 return px(754,715),'发动'+('月之书' if name=='book' else '旋风')
@@ -567,39 +631,74 @@ class Jaden:
             return (.69,.5),'收起卡片'
         if self.state=='phase' and not battle:
             cmd=phase_button(frame,turn,False)
-            if cmd and cmd[1]=='结束回合':self.state='end'
+            if cmd and cmd[1] in ('进入战斗阶段','结束回合'):
+                self.phase_time=time.monotonic()
+                if cmd[1]=='结束回合':self.state='end'
             return cmd
         if battle:
             if self.state=='attack_menu':
+                if self.bounce:
+                    title=line(frame,reader,(584,232,980,268),.55)
+                    if not re.search('新空间[人侠]大地.?鼠',title):
+                        if time.monotonic()-self.action_time<.85:return None
+                        self.state='battle'
+                        self.menu_attempts[self.pending_attacker]=2
+                        self.bounce=False
+                        return (.69,.5),'取消未核实的大地鼹鼠攻击'
                 attack=line(frame,reader,(778,736,845,769),.56)
                 if attack!='攻击':
                     attack=line(frame,reader,(755,732,871,778),.58)
                 point=px(813,716) if attack in ('攻击','直接攻击') else button(['攻击','直接攻击'],(694,718,937,793))
                 if point:
+                    if self.pending_attacker:
+                        self.attacked.add(self.pending_attacker)
                     self.state='attack_target'
                     return point,'发动攻击'
+                if not attack and time.monotonic()-self.action_time<.85:
+                    return None
                 self.state='battle'
                 return (.69,.5),'收起怪兽菜单'
             if self.state=='attack_target':
                 self.state='battle'
                 # “直接攻击” across the board is an animation and needs no click.
-                if phase_visible(frame):return None
+                if phase_visible(frame) or blue_ratio(frame,(500,540,1140,566))>.50:return None
+                # Duel Links auto-targets a lone monster. The legal selection
+                # grid, if any, is handled by modal() on the next frame.
+                if self.pending_attacker and self.auto_target:return None
                 point=button(['确认','确定'],(582,482,1041,685))
                 if point:return point,'确认攻击'
                 enemies=list(field_stats(frame,reader,True))
-                if enemies and min(enemies)[0]<self.attack_power:
-                    return px(min(enemies)[1][0],372),'攻击较弱怪兽'
+                if enemies and (min(enemies)[0]<self.attack_power or self.bounce):
+                    x,y=min(enemies)[1]
+                    return px(x,y+43),'攻击较弱怪兽'
                 return None
-            if not phase_visible(frame):return phase_button(frame,turn,True)
+            if not phase_visible(frame):
+                cmd=phase_button(frame,turn,True)
+                if cmd and cmd[1]=='结束回合':
+                    self.phase_time=time.monotonic()
+                    self.state='end'
+                return cmd
             own=sorted(field_stats(frame,reader),reverse=True)
             if not own and self.empty_checks<2:
                 self.empty_checks+=1
                 return None
             enemies=list(field_stats(frame,reader,True)) if own else []
+            # Preserve the stronger attacker for a second blocker. With
+            # no visible defenders, lead with maximum direct damage.
+            if enemies:own.sort()
+            own.sort(key=lambda unit:self.menu_attempts.get(unit[1],0))
             for power,(x,y) in own:
+                if self.menu_attempts.get((x,y),0)>=2:continue
                 if (x,y) in self.attacked or not power:continue
-                if enemies and min(enemies)[0]>=power:continue
-                self.attacked.add((x,y))
+                # Only probe the 900 ATK card when a lone strong target
+                # would stop our other attackers. Verify its title in-menu.
+                bounce=(power==900 and len(enemies)==1 and enemies[0][0]>=1900)
+                if enemies and min(enemies)[0]>=power and not bounce:continue
+                self.bounce=bounce
+                self.pending_attacker=(x,y)
+                self.auto_target=len(enemies)<=1
+                self.menu_attempts[x,y]=self.menu_attempts.get((x,y),0)+1
+                self.action_time=time.monotonic()
                 self.attack_power=power
                 self.state='attack_menu'
                 return px(x,y-47),f'选择己方怪兽 · ATK {power}'
@@ -622,16 +721,40 @@ class Jaden:
             self.position_checked=True
         self.effect=None
         self.chain_choice=None
+        self.contact=False
+        # Probe Grand Neos only after its fusion, with an opposing monster.
+        # The menu title and the effect button must both match before use.
+        if self.fusion_type=='earth' and not self.earth_checked and turn>1:
+            allies=[pos for power,pos in field_stats(frame,reader) if power==2500]
+            if allies:
+                self.earth_checked=True
+                if board_load(frame)[0] or any(field_stats(frame,reader,True)):
+                    x,y=allies[0]
+                    self.state='earth_menu'
+                    self.action_time=time.monotonic()
+                    return px(x,y-47),'检查大地新宇侠效果'
         hand=card_matches(frame,True)
         # The fixed character skill triggers automatically at the start of Main.
         # Neos Fusion restricts further special summons. Normal summon first.
         order=[]
         if not self.summoned:
-            order.extend([('summon','alias'),('summon','mole'),('set' if turn==1 else 'summon','gardna')])
+            order.extend([('summon','alias'),('summon','mole')])
+            # Preserve Gardna as discard fuel for Raigeki Break. If it
+            # must defend alone, avoid exposing its 600 ATK to a big board.
+            names={k for k,_ in hand}-self.tried
+            if 'gardna' in names and not names.intersection({'alias','mole','trap'}) and not getattr(self,'trap_set',False):
+                defend=turn==1 or any(power>=600 for power,_ in field_stats(frame,reader,True))
+                order.append(('set' if defend else 'summon','gardna'))
+        # Miracle Contact can recycle a previous turn's materials. Check its
+        # actual activation menu before committing to Neos Fusion's lock.
+        if self.fusion_turn is not None and self.fusion_turn<turn:
+            order.append(('fusion','instant'))
         order.append(('fusion','fusion'))
         available={name for name,_ in hand}-self.tried
-        if 'cyclone' in available or 'book' in available:
-            support=support_choice(frame,reader,available,turn)
+        # Defer Book until the board after summoning is known.
+        pending=any(k in available for _,k in order)
+        if 'cyclone' in available or ('book' in available and not pending):
+            support=support_choice(frame,reader,available-{'book'} if pending else available,turn)
             if support=='cyclone':order.insert(0,('support',support))
             elif support:order.append(('support',support))
         if 'trap' in available and len(hand)>=2 and not getattr(self,'trap_set',False):
@@ -790,6 +913,7 @@ class OrbSession:
                     self.show('对手回合')
                     return None
                 if '你' in top:
+                    if self.status=='对手回合':self.start_at=time.monotonic()
                     self.show(f'十代 · 第 {turn[1]} 回合')
                     return self.turns.step(frame,r,top,int(turn[1]))
                 return None
@@ -836,6 +960,13 @@ class OrbSession:
         self.turns=Jaden(self.config['deck']['manual_profile'])
         self.run()
         return self.pending_outcome
+
+    def idle_limit(self):
+        if self.stage=='reward':return 35
+        # A player can spend their full clock without opening any response
+        # window for us. Keep a finite deadline if the connection stalls.
+        if self.stage=='match' and self.status=='对手回合':return 360
+        return 150
 
     def run(self):
         from duel_assist import find_game_window, GameWindow, InputController, ScreenGrabber, OCRReader
@@ -885,14 +1016,16 @@ class OrbSession:
                 logging.info('出牌 %s %s',label,point)
                 self.show(label)
                 self.start_at=time.monotonic()
-                delay=.38 if label.startswith(('选择手牌','选择己方','打开阶段','选择融合','选择攻击表示','检索补牌','抽牌')) else .68
+                delay=.32 if label.startswith(('选择融合','选择攻击表示','检索补牌')) else .58
+                if label.startswith(('选择手牌','选择己方','打开阶段','检查大地')):delay=.20
+                if label in ('不追加连锁','确认选择','确认攻击表示'):delay=.40
                 if label=='抽牌' or label.startswith('跳过'):delay=.12
                 time.sleep(delay if self.stage=='match' else 1.4)
-            elif time.monotonic()-self.start_at > (35 if self.stage=='reward' else 150):
+            elif time.monotonic()-self.start_at > self.idle_limit():
                 raise RuntimeError('未能核实今日剩余额度，请检查结算页' if self.stage=='reward' else '角色对战页面长时间未变化，请检查游戏')
             else:
                 if self.stage=='match' and self.last_action and self.last_action[0]=='不追加连锁' and blue_ratio(frame,(500,540,1140,566))<.45:
                     self.last_action=None
-                time.sleep(.18 if self.stage=='match' else .32)
+                time.sleep(.10 if self.stage=='match' else .32)
             runner.persist_session()
         return False

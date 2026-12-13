@@ -41,6 +41,21 @@ class SettlementTests(unittest.TestCase):
                     '每日最多30个敬意宝珠','今日还可获得2个敬意宝珠今日还可获得0个敬意宝珠']:
             self.assertIsNone(orb.parse_remaining(msg))
 
+    def test_opponent_clock_does_not_consume_own_deadline(self):
+        s=orb.OrbSession(Path('.'),{},Mock(),0)
+        s.stage='match'
+        s.turns=Mock()
+        s.turns.modal.return_value=False
+        self.assertEqual(s.idle_limit(),150)
+        with patch.object(orb,'line',side_effect=['回合2','对手行动','回合3','你抽卡']),patch.object(orb.time,'monotonic',side_effect=[10,275]):
+            s.step(None,None)
+            self.assertEqual(s.idle_limit(),360)
+            s.step(None,None)
+            self.assertEqual(s.start_at,275)
+            self.assertEqual(s.idle_limit(),150)
+        s.stage='reward'
+        self.assertEqual(s.idle_limit(),35)
+
     def test_schedule(self):
         t=datetime(2026,12,12,5,tzinfo=timezone.utc).timestamp()
         self.assertNotEqual(orb.day_key(t-1),orb.day_key(t))
@@ -124,6 +139,59 @@ class SettlementTests(unittest.TestCase):
             j.state='battle'
             self.assertEqual(j.step(f,None,'你战斗',2)[1],'打开阶段菜单')
 
+    def test_attack_order_and_slow_menu(self):
+        j=orb.Jaden({})
+        f=Image.new('RGB',(1626,971))
+        def stats(frame,reader,enemy=False):
+            if enemy:return [(1000,(714,329)),(2500,(912,329))]
+            return [(3200,(813,607)),(1900,(714,607))]
+        with patch.object(orb,'field_stats',side_effect=stats),patch.object(orb,'phase_visible',return_value=True):
+            self.assertIn('1900',j.step(f,None,'你战斗',2)[1])
+            with patch.object(orb,'line',return_value=''),patch.object(orb,'region',return_value=[]):
+                self.assertIsNone(j.step(f,None,'你战斗',2))
+                self.assertFalse(j.attacked)
+            with patch.object(orb,'line',return_value='攻击'):
+                self.assertEqual(j.step(f,None,'你战斗',2)[1],'发动攻击')
+            self.assertEqual(j.attacked,{(714,607)})
+            j.state='battle'
+            self.assertIn('3200',j.step(f,None,'你战斗',2)[1])
+
+    def test_contact_before_fusion_only_after_prior_setup(self):
+        hand=[('instant',(.45,.93)),('fusion',(.55,.93))]
+        with patch.object(orb,'phase_visible',return_value=True),patch.object(orb,'card_matches',return_value=hand):
+            j=orb.Jaden({})
+            self.assertIn('fusion',j.step(None,None,'你行动',1)[1])
+            with patch.object(orb,'line',side_effect=['发动','新宇结合']):
+                self.assertEqual(j.step(None,None,'你行动',1)[1],'发动新宇结合')
+            self.assertIn('instant',j.step(None,None,'你行动',3)[1])
+            with patch.object(orb,'line',side_effect=['发动','奇迹接触']):
+                self.assertEqual(j.step(None,None,'你行动',3)[1],'发动奇迹接触')
+            self.assertIn('fusion',j.step(None,None,'你行动',3)[1])
+
+    def test_return_zone_click_inside_highlight(self):
+        f=Image.new('RGB',(1626,971))
+        f.paste((255,227,100),(773,512,853,620))
+        f.paste((0,0,0),(783,522,843,610))
+        with patch.object(orb,'line',return_value='选择勇猛新宇侠的状态'):
+            self.assertEqual(orb.placement(f,None)[0],orb.px(813,566))
+
+    def test_gold_mat_markings_do_not_steal_spell_placement(self):
+        f=Image.new('RGB',(1626,971))
+        gold=(255,230,120)
+        f.paste(gold,(740,530,880,546))
+        f.paste(gold,(770,538,785,577))
+        f.paste(gold,(773,620,853,738))
+        f.paste((0,0,0),(786,635,840,723))
+        with patch.object(orb,'line',return_value='选择新宇结合的状态'):
+            self.assertEqual(orb.placement(f,None)[0],orb.px(813,680))
+
+    def test_book_waits_for_fusion(self):
+        j=orb.Jaden({})
+        hand=[('fusion',(.5,.93)),('book',(.55,.93))]
+        with patch.object(orb,'phase_visible',return_value=True),patch.object(orb,'card_matches',return_value=hand),patch.object(orb,'field_stats') as stats:
+            self.assertIn('fusion',j.step(None,None,'你行动',2)[1])
+            stats.assert_not_called()
+
     def test_wait_for_material_grid(self):
         j=orb.Jaden({})
         with patch.object(orb,'phase_visible',return_value=True),patch.object(orb,'blue_ratio',return_value=.9),patch.object(orb,'line',side_effect=['选择融合素材','','']),patch.object(orb,'card_matches') as cards:
@@ -133,6 +201,39 @@ class SettlementTests(unittest.TestCase):
     def test_glowing_atk_digits(self):
         with patch.object(orb,'line',side_effect=['','DEF3500','RTK3S00','ATKS','ATK3S00','RTK3500']):
             self.assertEqual(list(orb.field_stats(None,None)),[(3500,(912,508)),(3500,(813,607)),(3500,(912,607))])
+
+    def test_mole_requires_title_to_attack_stronger_monster(self):
+        f=Image.new('RGB',(1626,971))
+        def stats(frame,reader,enemy=False):
+            return [(3000,(714,425))] if enemy else [(3300,(714,607)),(900,(813,607))]
+        with patch.object(orb,'field_stats',side_effect=stats),patch.object(orb,'phase_visible',return_value=True):
+            for title,allowed in [('新空间人大地鼠',True),('新空间人大地鼹鼠',True),('其他怪兽',False)]:
+                j=orb.Jaden({})
+                self.assertIn('900',j.step(f,None,'你战斗',3)[1])
+                j.action_time-=2
+                with patch.object(orb,'line',side_effect=[title,'攻击']):
+                    self.assertEqual(j.step(f,None,'你战斗',3)[1]=='发动攻击',allowed)
+                self.assertEqual(bool(j.attacked),allowed)
+
+    def test_flash_is_not_a_phase_button(self):
+        f=Image.new('RGB',(1626,971),'white')
+        f.paste((110,205,255),(1087,603,1110,645))
+        self.assertFalse(orb.phase_visible(f))
+        f.paste((0,40,80),(1120,603,1130,645))
+        self.assertTrue(orb.phase_visible(f))
+
+    def test_enemy_in_shared_zone(self):
+        f=Image.new('RGB',(1626,971))
+        def read(frame,reader,rect,*args):
+            return 'RTK2300' if rect==(864,413,960,437) else ''
+        with patch.object(orb,'line',side_effect=read):
+            self.assertEqual(list(orb.field_stats(f,None,True)),[(2300,(912,425))])
+            j=orb.Jaden({})
+            j.begin(3)
+            j.attack_power=3200
+            j.state='attack_target'
+            with patch.object(orb,'region',return_value=[]),patch.object(orb,'phase_visible',return_value=False):
+                self.assertEqual(j.step(f,None,'你战斗',3)[0],orb.px(912,468))
 
     def test_budget_for_interruption(self):
         self.assertFalse(orb.enough_damage([3200],800,0,True))
@@ -159,6 +260,83 @@ class SettlementTests(unittest.TestCase):
             f.paste(tile.resize((36,36),Image.Resampling.BILINEAR),(635,621))
             self.assertEqual(orb.target_slot(f,None,1900),orb.px(652,639))
             self.assertIsNone(orb.target_slot(f,None,900))
+
+    def test_covered_extra_zone_portrait_for_disruption(self):
+        f=Image.new('RGB',(1626,971))
+        rng=np.random.default_rng(91)
+        strip=rng.integers(0,256,(20,34,3),dtype=np.uint8)
+        f.paste(Image.fromarray(strip),(697,475))
+        f.paste(Image.fromarray(strip[::-1,::-1]),(528,625))
+        tile=Image.fromarray(rng.integers(0,256,(34,34,3),dtype=np.uint8))
+        f.paste(tile,(796,356))
+        f.paste(tile.resize((36,36),Image.Resampling.BILINEAR),(635,621))
+        enemies=[(2500,(813,329)),(2600,(714,425))]
+        with patch.object(orb,'field_stats',return_value=enemies):
+            self.assertEqual(orb.target_slot(f,None,3300),orb.px(652,639))
+            self.assertEqual(orb.target_slot(f,None,100000,strongest=True),orb.px(545,639))
+
+    def test_intercept_prefers_attacking_monster_over_stronger_idle_one(self):
+        f=Image.new('RGB',(1626,971))
+        rng=np.random.default_rng(21)
+        for x,mid in [(714,545),(813,652)]:
+            tile=Image.fromarray(rng.integers(0,256,(34,34,3),dtype=np.uint8))
+            f.paste(tile,(x-17,356))
+            f.paste(tile.resize((36,36),Image.Resampling.BILINEAR),(mid-18,620))
+        f.paste((170,40,60),(710,425,722,440))
+        with patch.object(orb,'field_stats',return_value=[(2000,(714,329)),(3000,(813,329))]):
+            self.assertEqual(orb.target_slot(f,None,100000,strongest=True,intercept=True),orb.px(545,639))
+            self.assertEqual(orb.target_slot(f,None,100000,strongest=True),orb.px(652,639))
+
+    def test_phase_slide_cannot_end_battle(self):
+        f=Image.new('RGB',(1626,971))
+        j=orb.Jaden({})
+        j.begin(3)
+        j.state='phase'
+        with patch.object(orb,'phase_visible',return_value=False),patch.object(orb,'phase_button',return_value=((.66,.66),'进入战斗阶段')) as menu:
+            self.assertEqual(j.step(f,None,'你行动',3)[1],'进入战斗阶段')
+            self.assertIsNone(j.step(f,None,'你战斗',3))
+            self.assertEqual(menu.call_count,1)
+
+    def test_grand_neos_requires_matching_menu(self):
+        f=Image.new('RGB',(1626,971))
+        j=orb.Jaden({})
+        j.begin(3)
+        j.fusion_type='earth'
+        j.position_checked=True
+        with patch.object(orb,'phase_visible',return_value=True),patch.object(orb,'field_stats',return_value=[(2500,(813,607))]),patch.object(orb,'board_load',return_value=(1,False)):
+            self.assertEqual(j.step(f,None,'你行动',3)[0],orb.px(813,560))
+            with patch.object(orb,'line',return_value='元素英雄勇猛新宇侠'):
+                self.assertIsNone(j.step(f,None,'你行动',3))
+            with patch.object(orb,'line',return_value='元素英雄大地新宇侠'),patch.object(orb,'region',return_value=[([[740,730],[760,750]],'发动效果',.98)]):
+                self.assertEqual(j.step(f,None,'你行动',3)[1],'发动大地新宇侠')
+                self.assertEqual(j.effect,'earth')
+
+    def test_gardna_discard_or_defense(self):
+        j=orb.Jaden({})
+        hand=[('gardna',(.45,.93)),('trap',(.55,.93))]
+        with patch.object(orb,'phase_visible',return_value=True),patch.object(orb,'card_matches',return_value=hand),patch.object(orb,'field_stats',return_value=[(3000,(813,329))]):
+            j.step(None,None,'你行动',2)
+            self.assertEqual(j.target,('set','trap'))
+            hand.pop()
+            j.step(None,None,'你行动',4)
+            self.assertEqual(j.target,('set','gardna'))
+
+    def test_no_extra_click_after_automatic_attack(self):
+        j=orb.Jaden({})
+        f=Image.new('RGB',(1626,971))
+        def stats(frame,reader,enemy=False):
+            return [(3000,(813,329))] if enemy else [(3200,(714,607))]
+        with patch.object(orb,'phase_visible',return_value=True),patch.object(orb,'field_stats',side_effect=stats),patch.object(orb,'line',return_value='攻击'):
+            j.step(f,None,'你战斗',2)
+            self.assertEqual(j.step(f,None,'你战斗',2)[1],'发动攻击')
+            with patch.object(orb,'phase_visible',return_value=False):
+                self.assertIsNone(j.step(f,None,'你战斗',2))
+
+    def test_optional_effect_ignores_hand_under_grid(self):
+        j=orb.Jaden({})
+        with patch.object(orb,'phase_visible',return_value=True),patch.object(orb,'blue_ratio',side_effect=[.9,.1]),patch.object(orb,'line',side_effect=['请选择要发动的任意效果','确认']),patch.object(orb,'card_side',return_value='own'),patch.object(orb,'card_matches') as cards:
+            self.assertEqual(j.modal(None,None)[0],orb.px(545,639))
+            cards.assert_not_called()
 
     def test_two_line_chain_prompt(self):
         f=Image.new('RGB',(1626,971),'blue')
