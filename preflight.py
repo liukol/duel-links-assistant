@@ -56,11 +56,14 @@ def check(root, config, plan):
         add(not win32gui.IsIconic(hwnd), '游戏窗口状态', '还原游戏窗口；后台模式允许遮挡，不支持最小化')
         exe, elevated = process_info(hwnd)
         add(elevated == bool(c.windll.shell32.IsUserAnAdmin()), '游戏与助手权限一致', '关闭游戏和助手，以相同权限重新启动')
-        if plan.get('background_input'):
+        orb=any(t['kind']=='orb' for t in plan.get('tasks',[]))
+        if orb:
+            add(True,'角色对战仅用前台操作，整个队列禁用加速和战斗辅助')
+        if plan.get('background_input') and any(t['kind']!='orb' for t in plan.get('tasks',[])):
             from background_input import SUPPORTED_SHA256
             path = exe.parent/'UnityPlayer.dll'
             add(path.is_file() and digest(path) == SUPPORTED_SHA256, '后台输入版本兼容', '当前版本未验证，请关闭后台操作后重试')
-        if plan.get('pve_memory_win') or plan.get('custom_assessment', {}).get('enabled'):
+        if not orb and (plan.get('pve_memory_win') or plan.get('custom_assessment', {}).get('enabled')):
             from pve_memory import ENGINE_BUILDS
             paths = list(exe.parent.glob('**/duel.dll'))
             add(bool(paths) and all(digest(p) in ENGINE_BUILDS for p in paths), '战斗辅助版本兼容', '关闭快速胜利和自定义结算，或等待适配版本')

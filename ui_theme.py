@@ -266,6 +266,8 @@ def apply_theme(style):
                     troughcolor=FIELD,arrowcolor=MUTED,bordercolor=FIELD)
     style.map('Vertical.TScrollbar',background=[('active','#456087')])
     style.configure('Horizontal.TScale',background='#3c769c',troughcolor=FIELD)
+    style.configure('Horizontal.TProgressbar',background=CYAN,troughcolor=FIELD,
+                    bordercolor=FIELD,lightcolor=CYAN,darkcolor=CYAN,thickness=u(7))
     style.configure('TCheckbutton',indicatorbackground=FIELD,indicatorforeground=BG)
     for name,bg in [('TCheckbutton',BG),('Card.TCheckbutton',CARD)]:
         style.configure(name,background=bg,padding=0)

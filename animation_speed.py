@@ -37,7 +37,7 @@ def desired_rate(enabled, rate, runner, worker):
     rate = valid_rate(rate)
     if not enabled or not runner or not worker or not worker.is_alive():
         return 1.0
-    if runner.controls.paused or runner.controls.quit_requested or runner.stop_requested:
+    if getattr(runner,'has_orb',False) is True or runner.controls.paused or runner.controls.quit_requested or runner.stop_requested:
         return 1.0
     return rate
 

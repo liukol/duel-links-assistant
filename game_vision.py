@@ -26,6 +26,32 @@ class PortraitFinder:
         self.root = root
         self.cache: dict[str, Image.Image] = {}
 
+    def home_targets(self, image, settings, reader):
+        """Read only the right-hand HOME rail. EVENT is above its portrait."""
+        targets = self.find(image, settings)
+        rail = crop(image, [.654, .376, .71, .752])
+        labels = reader.boxes(rail.resize((rail.width*2, rail.height*2)))
+        kinds = {'标准':'standard', '传奇':'legendary', '其他':'vagabond',
+                 '无名':'vagabond', 'EVENT':'event'}
+        for points, text, confidence in labels:
+            label = ''.join(str(text).split()).upper()
+            if label not in kinds or confidence < (.87 if label == 'EVENT' else .68):
+                continue
+            x,y = np.mean(points,axis=0)/2
+            x = (round(image.width*.654)+x)/image.width
+            y = (round(image.height*.376)+y)/image.height
+            if not .668 < x < .7:
+                continue
+            if label == 'EVENT':
+                if not .44 < y < .713:
+                    continue
+                y += .039
+            else:
+                y -= .035
+            targets = [t for t in targets if abs(t.position[1]-y) > .043]
+            targets.append(Target((float(x),float(y)),float(confidence),kinds[label]))
+        return sorted(targets,key=lambda t:t.position[1])
+
     def find(self, image: Image.Image, config: dict) -> list[Target]:
         search_roi = config["search_roi"]
         scene = np.asarray(crop(image.convert("RGB"), search_roi))

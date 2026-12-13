@@ -4,6 +4,8 @@ import ctypes
 import copy
 import json
 import logging
+from collections import deque
+from logging.handlers import RotatingFileHandler
 import queue
 import threading
 import time
@@ -19,6 +21,7 @@ from update_ui import UpdateUI
 from duel_assist import GATE_LEVELS, ROOT, GameWindow, live_session_lock, load_config
 from window_layout import WINDOW_RESOLUTIONS, change_game_display
 from task_queue import KINDS, TaskRunner, load_plan, save_plan, task_config, validate_plan
+from session_tools import checkpoint_summary
 
 class QueueHandler(logging.Handler):
     def __init__(self, events):
@@ -34,6 +37,9 @@ class AssistantUI:
         self.plan_path = ROOT / 'task_plan.json'
         plan = load_plan(self.plan_path)
         self.tasks = copy.deepcopy(plan['tasks'])
+        self.queue_history = deque(maxlen=20)
+        self.saved_tasks = copy.deepcopy(self.tasks)
+        self._progress_key = None
         self.events = queue.Queue()
         self.runner = self.worker = None
         from animation_speed import AnimationSpeed
@@ -129,7 +135,9 @@ class AssistantUI:
             self.edit_buttons.append(btn)
             return btn
         action(head,'＋ 添加任务',self.add_task,'Add.TButton','right')
-        action(head,'保存列表',self.save,'Link.TButton','right')
+        self.save_button=action(head,'保存列表',self.save,'Link.TButton','right')
+        self.undo_button=action(head,'撤销',self.undo_queue,'Link.TButton','right')
+        root.bind('<Control-z>',self.undo_queue,add='+')
         columns=('kind','opponent','challenge','limit','duration','reward')
         table_area=ttk.Frame(queue_card,style='Card.TFrame')
         table_area.pack(fill='x')
@@ -212,6 +220,8 @@ class AssistantUI:
         self.load_gate_target(None)
         self.boss_note=ttk.Label(editor,text='优先挑战自己的 Boss，再参与特殊救援和普通救援。挑战自己的 Boss 会消耗活动道具。',
                                  style='Muted.TLabel',wraplength=u(550))
+        self.orb_note=ttk.Label(editor,text='游城十代 · 前台打到今日满额。循环时每天 13:00（北京时间）重新检查。\n包含角色对战的队列会关闭战斗辅助、加速和角色扫描。',style='Muted.TLabel',wraplength=u(615))
+        self.orb_note.grid(row=5,column=0,columnspan=3,sticky='w',padx=4,pady=8)
         self.boss_note.grid(row=5,column=0,columnspan=3,sticky='w',padx=4,pady=8)
         self.kind.trace_add('write',self.update_editor_fields)
         buttons=ttk.Frame(self.editor_window,padding=(24,12,24,20))
@@ -295,7 +305,11 @@ class AssistantUI:
         self._build_report(left)
         self._build_controls(footer)
         handler=QueueHandler(self.events); logging.getLogger().setLevel(logging.INFO); logging.getLogger().addHandler(handler)
-        file_handler=logging.FileHandler(ROOT/'diagnostics/gui.log',encoding='utf-8'); file_handler.setFormatter(handler.formatter); logging.getLogger().addHandler(file_handler)
+        file_handler=RotatingFileHandler(ROOT/'diagnostics/gui.log',maxBytes=4*1024*1024,
+                                         backupCount=3,encoding='utf-8',delay=True)
+        file_handler.setFormatter(handler.formatter)
+        logging.getLogger().addHandler(file_handler)
+        self._show_checkpoint()
         self.refresh(); root.protocol('WM_DELETE_WINDOW',self.ask_exit); root.after(100,self.drain)
         root.bind('<Tab>', lambda event:'break' if 'Tab' in self.shortcuts.values() else None)
         root.after(80,self.poll_shortcuts)
@@ -381,9 +395,18 @@ class AssistantUI:
         u=self.u
         card,head=panel(parent,'\ue9d9','运行记录')
         card.pack(fill='both',expand=True,pady=(u(14),0))
+        from earnings import open_dashboard
+        ttk.Button(head,text='收益分析',style='Add.TButton',command=lambda:open_dashboard(self,ROOT)).pack(side='right',padx=4)
         ttk.Button(head,text='导出诊断',style='Link.TButton',command=self.reliability.diagnostics).pack(side='right')
         rule(card)
+        self.session_bar=ttk.Frame(card,style='Card.TFrame',padding=(u(16),u(6)))
+        self.session_note=ttk.Label(self.session_bar,style='Note.TLabel',wraplength=u(360))
+        self.session_note.pack(side='left')
+        self.continue_button=ttk.Button(self.session_bar,text='继续上次任务',style='Add.TButton',
+                                        command=self.reliability.resume)
+        self.session_progress=ttk.Progressbar(self.session_bar,length=u(132),mode='determinate')
         data=ttk.Frame(card,style='Card.TFrame',padding=(u(16),u(6),u(16),u(6)))
+        self.report_data=data
         data.pack(fill='x')
         labels=[]
         metrics=ttk.Frame(data,style='Card.TFrame')
@@ -416,6 +439,41 @@ class AssistantUI:
         self.log.pack(side='left',fill='both',expand=True)
         self.log_hint=tk.Label(self.log,text='等待任务启动，运行日志将在这里显示',font=(FONT,-u(13)),bg=BG,fg='#8399bb')
         self.log_hint.place(x=10,y=8)
+
+    def _show_checkpoint(self):
+        self.session_progress.pack_forget()
+        saved=self.reliability.checkpoint.load()
+        if not saved:
+            self.session_bar.pack_forget()
+            return
+        self.session_note.configure(text='上次进度  ·  '+checkpoint_summary(saved))
+        self.continue_button.pack(side='right')
+        self.session_bar.pack(fill='x',before=self.report_data)
+
+    def _show_progress(self, index, count):
+        tasks=self.runner.plan['tasks']
+        if not 0 <= index < len(tasks):
+            return
+        task=tasks[index]
+        self.continue_button.pack_forget()
+        self.session_bar.pack(fill='x',before=self.report_data)
+        if task['kind']=='orb':
+            self.session_progress.pack_forget()
+            remaining=self.runner.metrics.remaining
+            text='角色对战  ·  今日剩余额度待结算' if remaining is None else f'敬意宝珠  ·  今日剩余 {remaining} 颗'
+        elif task['kind']=='cleanup':
+            self.session_progress.pack_forget()
+            pending=self.runner.suspended_task
+            text='清理路人'
+            if pending:
+                previous=tasks[pending['index']]
+                text+=f"  ·  清完继续{KINDS[previous['kind']]} {pending['task_duels']}/{previous['duel_limit']} 场"
+        else:
+            limit=task['duel_limit']
+            text=f"第 {index+1}/{len(tasks)} 项  ·  本轮 {count}/{limit} 场  ·  剩余 {max(0,limit-count)} 场"
+            self.session_progress.configure(maximum=limit,value=min(limit,count))
+            self.session_progress.pack(side='right')
+        self.session_note.configure(text=text)
 
     def _build_controls(self,footer):
         u=self.u
@@ -490,6 +548,9 @@ class AssistantUI:
         if self.runner and self.worker and self.worker.is_alive():
             self.runner.plan['custom_assessment']=copy.deepcopy(profile)
             self.runner.base['custom_assessment']=copy.deepcopy(profile)
+            if self.runner.has_orb:
+                self.runner.base['custom_assessment']['enabled']=False
+                return
             if self.runner.assistant:self.runner.assistant.config['custom_assessment']=copy.deepcopy(profile)
             if hasattr(self.runner,'memory_worker'):self.runner.memory_worker.configure_assessment(profile)
         logging.info('自定义结算设置已应用：开关=%s，词条数=%s',profile['enabled'],sum(r['enabled'] for r in profile['rows']))
@@ -610,6 +671,7 @@ class AssistantUI:
         except Exception as error:
             messagebox.showerror('切换游戏屏幕失败',str(error),parent=self.root)
     def refresh(self,selected=None):
+        self._queue_buttons()
         self.queue_count.set(f'{len(self.tasks)} 项')
         self.table.delete(*self.table.get_children())
         self.table.configure(height=min(3,len(self.tasks) or 2))
@@ -632,6 +694,8 @@ class AssistantUI:
             duration=f"每 {t['interval_minutes']:g} 分" if kind=='cleanup' else (
                 '—' if kind=='boss' else f"{t['duration_minutes']:g} 分" if t['duration_minutes'] else '不限')
             reward='—' if kind=='boss' else '× '+str(t.get('reward_multiplier',3))
+            if kind=='orb':
+                opponent,limit,duration,reward='游城十代','今日满额','—','—'
             label='活动 Boss' if kind=='boss' else KINDS[kind]
             self.table.insert('','end',iid=str(i),values=(label,opponent,challenge,limit,duration,reward),
                               tags=('odd',) if i%2 else ())
@@ -692,7 +756,7 @@ class AssistantUI:
     def update_editor_fields(self,*args):
         kind=self.kind.get()
         fields=['kind']
-        if kind != KINDS['cleanup']:
+        if kind not in (KINDS['cleanup'],KINDS['orb']):
             if self.limit.get()=='0':
                 self.limit.set('10')
             fields.append('limit')
@@ -700,7 +764,7 @@ class AssistantUI:
             fields.extend(['duration','challenge'])
         if kind==KINDS['cleanup']:
             fields.append('interval')
-        if kind!=KINDS['boss']:
+        if kind not in (KINDS['boss'],KINDS['orb']):
             fields.append('reward')
         for key,widget in self.editor_widgets.items():
             self.editor_labels[key].grid_remove()
@@ -711,6 +775,9 @@ class AssistantUI:
             self.editor_widgets[key].grid(row=y+1,column=i%3,sticky='ew',padx=4,pady=(5,10))
         self.gate_picker.grid_remove()
         self.boss_note.grid_remove()
+        self.orb_note.grid_remove()
+        if kind==KINDS['orb']:
+            self.orb_note.grid()
         if kind==KINDS['blue']:
             self.gate_picker.grid()
         if kind==KINDS['boss']:
@@ -768,6 +835,8 @@ class AssistantUI:
             messagebox.showerror('任务参数',str(error),parent=self.editor_window)
             return
         index=self.editor_index
+        if index is None or self.tasks[index]!=task:
+            self.remember_queue()
         if index is None:
             index=len(self.tasks)
             self.tasks.append(task)
@@ -792,6 +861,8 @@ class AssistantUI:
             self.load_gate_target(t.get('gate_target') if t['kind']=='blue' else None)
     def edited(self):
         kind=next(k for k,v in KINDS.items() if v==self.kind.get())
+        if kind=='orb':
+            return validate_plan(dict(loop=False,fast=True,tasks=[dict(kind='orb')]))['tasks'][0]
         cleanup=kind=='cleanup'
         boss=kind=='boss'; limited=cleanup or boss
         task={'kind':kind,'target_level':39 if limited else int(self.target.get()),'duel_limit':0 if cleanup else int(self.limit.get()),'duration_minutes':0 if limited else float(self.duration.get()),'interval_minutes':float(self.interval.get()) if cleanup else 0 if boss else 30,'switch_characters':False if limited else self.switch.get()}
@@ -815,12 +886,41 @@ class AssistantUI:
     def move_task(self,direction):
         i=self.selected()
         if i is None or not 0<=i+direction<len(self.tasks):return
+        self.remember_queue()
         self.tasks[i],self.tasks[i+direction]=self.tasks[i+direction],self.tasks[i];self.refresh(i+direction)
     def remove_task(self):
         i=self.selected()
         if i is not None:
+            self.remember_queue()
             self.tasks.pop(i)
             self.refresh(i)
+
+    def set_queue_locked(self, locked):
+        for button in [*self.edit_buttons, self.continue_button]:
+            button.configure(state='disabled' if locked else 'normal')
+        if not locked:
+            self._queue_buttons()
+
+    def _queue_buttons(self):
+        self.undo_button.configure(state='normal' if self.queue_history and not self.reliability.running() else 'disabled')
+        self.save_button.configure(text='保存列表' if self.saved_tasks==self.tasks else '保存列表 *')
+
+    def remember_queue(self):
+        self.queue_history.append((copy.deepcopy(self.tasks),self.selected()))
+
+    def undo_queue(self,event=None):
+        if event is not None and isinstance(event.widget,(tk.Entry,ttk.Entry,ttk.Combobox,tk.Text)):
+            return
+        if self.queue_history and not self.reliability.running() and not self.editor_window.winfo_viewable():
+            self.tasks,index=self.queue_history.pop()
+            self.refresh(index)
+            self.status.set('已撤销上一步队列修改')
+        return 'break'
+
+    def mark_saved(self,plan):
+        self.saved_tasks=copy.deepcopy(plan['tasks'])
+        self._queue_buttons()
+
     def snapshot(self):
         tasks=copy.deepcopy(self.tasks)
         i=self.selected()
@@ -838,7 +938,12 @@ class AssistantUI:
         self.refresh(i)
         return plan
     def save(self):
-        try:save_plan(self.plan_path,self.snapshot());self.task_status.set('任务列表已保存，下次启动自动加载')
+        try:
+            plan=self.snapshot()
+            save_plan(self.plan_path,plan)
+            self.mark_saved(plan)
+            self.task_status.set('任务列表已保存')
+            self.status.set('下次启动自动加载')
         except (ValueError,OSError) as e:messagebox.showerror('任务列表',str(e))
     def start(self, prepared=None):
         if prepared is None and getattr(getattr(self,'reliability',None),'busy',False):return
@@ -856,14 +961,21 @@ class AssistantUI:
             if prepared is None:
                 plan=self.snapshot();base=load_config(self.config_path)
                 for task in plan['tasks']:task_config(base,task,plan['fast'],plan['character_training'])
-                if self.reliability.checkpoint.load() and not messagebox.askyesno('开始新任务','有未完成的进度。开始新任务会替换它；如需续跑，请使用“继续上次任务”。',parent=self.root):return
+                saved=self.reliability.checkpoint.load()
+                if saved and not messagebox.askyesno('开始新任务',
+                    f'上次进度为 {checkpoint_summary(saved)}。\n开始新任务会替换这条进度。确定重新开始吗？',
+                    parent=self.root,default=messagebox.NO):return
                 self.reliability.launch(plan,base)
                 return
             plan,base,resume=prepared
             # Reflect the exact saved plan when resuming, not the current editor.
             if resume:
+                if self.tasks!=plan['tasks']:
+                    self.remember_queue()
                 self.tasks=copy.deepcopy(plan['tasks']); self.refresh()
                 self.loop.set(plan['loop']); self.fast.set(plan['fast'])
+                self.force_cleanup.set(plan.get('initial_cleanup', True))
+                self.victory_mode.set('逆转试验 · 自动识别先后手' if plan.get('victory_mode')=='comeback' else '普通快速胜利')
                 self.target.set(str(plan['character_training']['target_level']))
                 self.switch.set(plan['character_training']['switch_characters'])
                 self.test_switch_limit.set(str(plan['character_training']['test_switch_limit']))
@@ -873,9 +985,15 @@ class AssistantUI:
                 self.animation_enabled.set(plan['animation_speed_enabled']);self.animation_multiplier.set(str(plan['animation_speed_multiplier']))
                 self.assessment_summary.set(self.assessment_label())
                 self.reliability.limits=copy.deepcopy(plan['session_limits']);self.reliability.recovery=copy.deepcopy(plan['recovery'])
+            if any(t['kind']=='orb' for t in plan['tasks']):
+                self.reset_animation_speed()
             if not self.idle_pve.stop():raise RuntimeError('独立PvE尚未结束，未启动任务，请稍后重试')
             for task in plan['tasks']:task_config(base,task,plan['fast'],plan['character_training'])
-            save_plan(self.plan_path,plan); self.started_at=time.monotonic()
+            save_plan(self.plan_path,plan)
+            self.mark_saved(plan)
+            self.session_bar.pack_forget()
+            self._progress_key=None
+            self.started_at=time.monotonic()
             for counter in self.counters:
                 counter.set('0')
             self.character.set('角色待确认')
@@ -887,15 +1005,17 @@ class AssistantUI:
             self.runner.resume_boss_duels = self.resume_boss_duels
             self.resume_boss_duels = 0
             self.start_button.configure(state='disabled');self.pause_button.configure(state='normal');self.stop_button.configure(state='normal')
-            for button in self.edit_buttons:button.configure(state='disabled')
+            self.set_queue_locked(True)
             self.status.set('正在初始化…');self.worker=threading.Thread(target=self.run_worker,daemon=True);self.worker.start()
-            self.animation_enabled.set(True)
+            self.animation_enabled.set(not self.runner.has_orb)
             self.sync_animation_speed()
         except Exception as e:messagebox.showerror('配置错误',str(e))
     def run_worker(self):
         try:
             result=self.runner.run();self.events.put(('done',self.runner.stop_reason or ('本轮任务列表执行结束' if self.runner.completed_naturally else '已停止，进度已保存')))
-        except Exception:logging.exception('任务执行失败');self.events.put(('done','运行失败，请查看日志'))
+        except Exception as error:
+            logging.exception('任务执行失败')
+            self.events.put(('done',str(error) if self.runner.orb_session else '运行失败，请查看日志'))
 
     def toggle_run(self):
         if self.worker and self.worker.is_alive():self.pause()
@@ -960,7 +1080,9 @@ class AssistantUI:
             messagebox.showinfo('助手设置','请在任务结束后保存。',parent=self.settings_window)
             return
         try:
-            save_plan(self.plan_path,self.snapshot())
+            plan=self.snapshot()
+            save_plan(self.plan_path,plan)
+            self.mark_saved(plan)
         except (ValueError,OSError) as exc:
             messagebox.showerror('设置未保存',str(exc),parent=self.settings_window)
             return
@@ -1042,22 +1164,40 @@ class AssistantUI:
             self.tray = None
         self.closing=True
         if self.runner:self.runner.controls.quit_requested=True
+    def _update_rewards(self):
+        if self.runner.has_orb:
+            self.gems.set('角色对战队列 · 升级宝石未扫描，查看收益分析了解本次对战')
+            return
+        if not self.runner.plan.get('scan_roster_on_start', True):
+            self.gems.set('升级钻石：已关闭全角色扫描，本轮不计算全角色可获得钻石')
+            return
+        gems=self.runner.reward_ledger.summary()
+        partial=' · 统计不完整' if gems['warnings'] or not gems['start_complete'] else ''
+        self.gems.set(f"升级钻石：本次预计 +{gems['earned_level_gems']} · 待获得 {gems['remaining_level_gems']} · {gems['characters']} 个角色 · {gems['phase']}{partial}")
+
     def drain(self):
         now=time.monotonic()
         log_batch=[]
         idle=bool(self.idle_pve.thread and self.idle_pve.thread.is_alive())
-        paused=bool(self.runner and self.runner.controls.paused)
+        running=bool(self.worker and self.worker.is_alive())
+        paused=bool(running and self.runner and self.runner.controls.paused)
         if (idle,paused)!=getattr(self,'_last_controls',None):
             self._last_controls=(idle,paused)
             self.idle_button.configure(text='关闭独立 PvE' if idle else '开启独立 PvE')
             self.pause_button.configure(text='继续' if paused else '暂停')
-        if self.runner and now-getattr(self,'_last_summary_at',0)>=1:
+        s=self.runner.orb_session if self.runner and running else None
+        if s is not None:
+            key=(s.index,s.duels_completed,self.runner.metrics.remaining)
+            if self._progress_key!=key:
+                self._show_progress(*key[:2])
+                self._progress_key=key
+            for counter,n in zip(self.counters,(s.duels_completed,0,len(self.runner.training_session['qualified_switches']),self.runner.total_duels,int(self.runner.elapsed())//60)):
+                if counter.get()!=str(n):counter.set(str(n))
+            self.character.set('游城十代  ·  新宇结合触发')
+            self.status.set('已暂停' if paused else '角色对战 · 前台操作 · PvE 辅助关闭')
+        if self.runner and running and now-getattr(self,'_last_summary_at',0)>=1:
             self._last_summary_at=now
-            gems=self.runner.reward_ledger.summary()
-            partial=' · 统计不完整' if gems['warnings'] or not gems['start_complete'] else ''
-            self.gems.set(f"升级钻石：本次预计 +{gems['earned_level_gems']} · 待获得 {gems['remaining_level_gems']} · {gems['characters']} 个角色 · {gems['phase']}{partial}")
-            if not self.runner.plan.get('scan_roster_on_start', True):
-                self.gems.set('升级钻石：已关闭全角色扫描，本轮不计算全角色可获得钻石')
+            self._update_rewards()
         deadline=time.monotonic()+0.008
         for _ in range(150):
             if time.monotonic()>=deadline:break
@@ -1078,6 +1218,9 @@ class AssistantUI:
                 log_batch.append(value)
             elif kind=='task':
                 i,label=value;self.task_status.set(label)
+                if i is None:
+                    self.session_bar.pack_forget()
+                    self._progress_key=None
                 if i is not None and self.table.exists(str(i)):
                     self.table.selection_set(str(i))
                     self.table.see(str(i))
@@ -1089,6 +1232,11 @@ class AssistantUI:
                 paused,page,name,level,target,actions,duels,cleanup,reason=value
                 from session_tools import readable_status
                 detail=getattr(self.runner,'pause_detail','') if paused else ''
+                if self.runner and self.runner.current_task_started:
+                    key=(self.runner.current_index,duels)
+                    if key!=self._progress_key:
+                        self._show_progress(*key)
+                        self._progress_key=key
                 self.status.set(readable_status(paused,page,reason or detail))
                 self.character.set(f'角色：{name}　等级：{level} · 活动boss自动战斗' if target==-1 else f'角色：{name}　等级：{level} / '+(str(target) if target else '满级'))
                 switches=len(self.runner.training_session['qualified_switches']) if self.runner else 0
@@ -1099,7 +1247,12 @@ class AssistantUI:
                         counter.set(str(number))
             elif kind=='done':
                 self.status.set(value);self.start_button.configure(state='normal');self.pause_button.configure(state='disabled');self.stop_button.configure(state='disabled')
-                for button in self.edit_buttons:button.configure(state='normal')
+                self.set_queue_locked(False)
+                self._update_rewards()
+                self._show_checkpoint()
+                self.task_status.set('任务已完成' if self.runner.completed_naturally else '任务已结束')
+                self.counters[3].set(str(self.runner.total_duels))
+                self.counters[4].set(str(int(self.runner.elapsed())//60))
                 self.reset_animation_speed()
                 self.root.after(50,self.reliability.completed)
         if log_batch:

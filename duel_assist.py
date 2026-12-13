@@ -960,6 +960,10 @@ class DuelAssistant:
         self.manual_in_use = config.get('deck',{}).get('mode')=='manual'
         self.manual_started_at: float | None = None
         self.pending_wanderer: tuple[float, float] | None = None
+        self.pending_cleanup_kind = 'standard'
+        self.extra_entry_retries = 0
+        self.pending_cost = ()
+        self.metrics = None
         self.cleanup_completed_duels = 0
         self.cleanup_started_at: float | None = None
         self.cleanup_idle_until = 0.0
@@ -1351,7 +1355,7 @@ class DuelAssistant:
             else:
                 self.perform_click(point, '救援参战者-下一步')
             return True
-        if not self.event_boss:
+        if not self.event_boss or self.pending_wanderer:
             return False
         if state in (ScreenState.GATE_LIST, ScreenState.GATE_SWITCH, ScreenState.GATE_DETAIL,
                      ScreenState.CHARACTER_PAGE, ScreenState.CHARACTER_SELECT, ScreenState.REWARD_MULTIPLIER):
@@ -1367,6 +1371,13 @@ class DuelAssistant:
         if state == ScreenState.HOME:
             self.boss_rescue_pending = False
             self.reset_boss_scan()
+            settings = self.config.get('cleanup', {}).get('fixed_home')
+            if settings and now-self.boss_last_request_at >= 2:
+                targets = self.portrait_finder.home_targets(image, settings, self.ocr)
+                if any(t.name=='event' for t in targets):
+                    self.cleanup_active = True
+                    self.cleanup_started_at = now
+                    return self.cleanup_fixed_home(image, targets, event_only=True)
             # Inspected HOME lower-right RAID DUEL event tile, outside the gate tile.
             if now - self.boss_last_request_at >= 2:
                 self.perform_click((.655, .754), '打开活动boss页面')
@@ -1813,6 +1824,8 @@ class DuelAssistant:
                     return True
                 self.blue_scans = 0
                 clicked = self.click_configured("gate_duel")
+                if clicked:
+                    self.pending_cost = tuple(cost for cost, owned in resources)
                 if target and clicked:
                     self.blue_target_duel_opened = True
                 return clicked
@@ -1861,13 +1874,15 @@ class DuelAssistant:
         return self.cleanup_active or cleanup_due(last, time.time(), interval)
 
     def cleanup_wanderers(self, image: Image.Image) -> bool:
-        if not self.should_cleanup_wanderers():
+        if not (self.event_boss and self.pending_wanderer) and not self.should_cleanup_wanderers():
             return False
         cleanup = self.config.get("cleanup", {})
         now = time.monotonic()
         if not self.cleanup_active:
             self.cleanup_started_at = now
-            self.cleanup_completed_duels = 0
+            # A one-shot queue row can already have confirmed settlements on resume.
+            if not self.cleanup_once:
+                self.cleanup_completed_duels = 0
             self.bad_wanderer_positions.clear()
         self.cleanup_active = True
         if now - self.cleanup_started_at > float(cleanup.get("max_seconds", 900)):
@@ -1875,14 +1890,26 @@ class DuelAssistant:
             return True
         if self.pending_wanderer:
             if not self.wanderer_result_seen:
+                if (cleanup.get('fixed_home') and self.pending_cleanup_kind != 'standard'
+                        and now-self.last_action_at >= 10):
+                    if self.extra_entry_retries >= 3:
+                        self.pause_with_diagnostic('extra_opponent_entry_failed')
+                        return True
+                    self.extra_entry_retries += 1
+                    self.pending_wanderer = None
+                    return self.cleanup_fixed_home(image,event_only=bool(self.event_boss))
                 if now - self.last_action_at > float(self.config["timers"]["action_timeout_seconds"]):
                     self.pause_with_diagnostic("wanderer_click_did_not_advance")
                 return True
             self.cleanup_completed_duels += 1
+            self.extra_entry_retries = 0
             self.pending_wanderer = None
             self.wanderer_result_seen = False
             self.active_gate = None
             self.manual_policy.reset()
+            if self.event_boss:
+                self.cleanup_active = False
+                return True
             if self.cleanup_completed_duels >= int(cleanup.get("max_duels", 50)):
                 self.pause_with_diagnostic("cleanup_duel_limit")
                 return True
@@ -1926,7 +1953,7 @@ class DuelAssistant:
             self.pause_with_diagnostic("scene_navigation_unconfigured")
         return True
 
-    def cleanup_fixed_home(self, image):
+    def cleanup_fixed_home(self, image, targets=None, event_only=False):
         settings = self.config["cleanup"]["fixed_home"]
         home_layout = "WORLD" in self.observed_text.upper() or self.visual_match(image, settings["home_marker"])
         if not home_layout:
@@ -1936,17 +1963,23 @@ class DuelAssistant:
             elif time.monotonic() - self.state_since > 90:
                 self.pause_with_diagnostic("home_layout_unreadable")
             return True
-        targets = self.portrait_finder.find(image, settings)
+        if targets is None:
+            targets = self.portrait_finder.home_targets(image, settings, self.ocr)
         for target in targets:
+            if event_only and target.name != 'event':
+                continue
             key = (0, round(target.position[0]*100), round(target.position[1]*100))
             if key in self.bad_wanderer_positions:
-                self.pause_with_diagnostic("fixed_home_opponent_rejected")
-                return True
+                continue
             self.fixed_empty_samples = 0
-            if self.perform_click(target.position, "挑战路人-HOME固定入口"):
+            if self.perform_click(target.position, "挑战对手-HOME固定入口-"+target.name):
+                self.pending_cleanup_kind = target.name if target.name in ('event','legendary','vagabond') else 'standard'
                 self.cleanup_reward_override = None
                 self.pending_wanderer = target.position
             return True
+        if event_only:
+            self.cleanup_active = False
+            return False
         self.fixed_empty_samples += 1
         if self.fixed_empty_samples < settings.get("empty_confirm_samples", 3):
             return True
@@ -2721,7 +2754,7 @@ class DuelAssistant:
         # blue/red/cleanup task's duel quota.
         return ((not self.navigation_enabled or not self.home_entry_pending
                  or getattr(self, 'owned_duel_active', False))
-                and (not self.event_boss or self.boss_rescue_pending))
+                and (not self.event_boss or self.boss_rescue_pending or bool(self.pending_wanderer)))
 
     def process_pve_memory_win(self, state, text, now):
         if self.config.get('_continuous_memory'):
@@ -2780,6 +2813,27 @@ class DuelAssistant:
         self.process_pve_memory_win(state, compact, now)
         if self.hotkeys.paused or self.hotkeys.quit_requested:
             return
+        if self.pending_wanderer and self.pending_cleanup_kind != 'standard':
+            if '查看对手的卡组' in compact and '取消' in compact:
+                point = text_target(boxes or [],['取消'],[.3,.4,.71,.96],image.size,.65)
+                if point:
+                    self.perform_click(point,'关闭对手卡组提示')
+                return
+            if state in (ScreenState.UNKNOWN, ScreenState.HOME, ScreenState.DIALOG):
+                panel = np.asarray(crop(image,[.31,.83,.67,.949]).convert('L'))
+                arrow = np.asarray(crop(image,[.68,.934,.698,.978]).convert('L'))
+                if (panel>235).mean()>.74 and (arrow<70).mean()>.045 and (arrow>235).mean()>.52:
+                    state=ScreenState.DIALOG
+            if self.pending_cleanup_kind=='event' and self.wanderer_result_seen:
+                if '已领取物品' in compact and '礼盒' in compact:
+                    point=text_target(boxes or [],['好'],[.39,.49,.61,.86],image.size,.65)
+                    if point and self.perform_click(point,'领取活动奖励') and self.metrics:
+                        self.metrics.gift(compact)
+                    return
+                if 'POWER' in compact.upper() and '下一步' in compact:
+                    point=text_target(boxes or [],['下一步'],[.4,.87,.6,.99],image.size,.65)
+                    if point:self.perform_click(point,'活动进度-下一步')
+                    return
         if state == ScreenState.LOGIN_NOTICE:
             self.last_state = state
             self.unknown_since = None
@@ -3272,15 +3326,22 @@ class DuelAssistant:
             elif not self.pending_wanderer:
                 self.pause_with_diagnostic("cleanup_duel_source_unknown")
                 return
+            special = self.cleanup_active and self.pending_wanderer and self.pending_cleanup_kind != 'standard'
             if self.cleanup_active and self.pending_wanderer:
                 excluded = self.config["cleanup"].get("exclude_ready_keywords", [])
-                if any(word in text for word in excluded):
+                if (any(word in compact for word in ('无名训练师','决斗训练师','前往商店','购买'))
+                        or (self.pending_cleanup_kind=='vagabond' and not any(w in compact for w in ('无名决斗者','流浪者')))
+                        or (not special and any(word in text for word in excluded))):
                     self.reject_wanderer()
                     if not self.click_configured("portal_back"):
                         self.pause_with_diagnostic("unexpected_cleanup_opponent")
                     return
             mode = 'manual' if self.manual_in_use else self.config.get("deck", {}).get("mode", "native")
-            if self.ensure_reward_multiplier(image,text,boxes,gate_ready=not self.cleanup_active):
+            if special and '奖励倍率' not in compact:
+                self.reward_bar_missing_samples = 0
+                self.reward_selection = None
+                self.reward_selection_attempts = 0
+            elif self.ensure_reward_multiplier(image,text,boxes,gate_ready=not self.cleanup_active):
                 return
             action_name = "manual_duel" if mode == "manual" else "auto_duel"
             if mode == "manual" and not self.config.get("features", {}).get("equip_cards"):
@@ -3336,6 +3397,10 @@ class DuelAssistant:
                 self.verified_gate_multiplier = None
                 if self.owns_current_result():
                     self.duels_completed += 1
+                    if self.metrics:
+                        kind = self.pending_cleanup_kind if self.pending_wanderer else self.config.get('_pve_task_kind','other')
+                        self.metrics.result(kind,compact,self.pending_cost)
+                    self.pending_cost = ()
                 self.owned_duel_active = False
                 self.settlement_level_pending = bool(self.global_training or self.red_level_goal
                     or self.config.get('features', {}).get('character_switching'))
@@ -3350,6 +3415,8 @@ class DuelAssistant:
             self.manual_in_use = self.config.get('deck',{}).get('mode') == 'manual'
             if self.pending_wanderer:
                 self.wanderer_result_seen = True
+        if self.metrics and self.result_counted and state in (ScreenState.LEVEL_REWARD,ScreenState.SCORE):
+            self.metrics.read_rewards(image,self.ocr,state.value)
         if state == ScreenState.LEVEL_REWARD and (self.global_training or self.red_level_goal or self.config.get("features", {}).get("character_switching")):
             observed = self.observe_goal_character(image, state) if self.red_level_goal else self.observe_character(image, state)
             if observed is None:

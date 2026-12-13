@@ -22,6 +22,7 @@ progress.json
 task_plan.json
 ui_settings.json
 session_checkpoint.json
+orb_daily.json
 release_notice_state.json
 virtual_display_state*.json
 update_settings.json

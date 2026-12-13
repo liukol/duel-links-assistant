@@ -5,7 +5,7 @@ import threading
 import tkinter as tk
 from tkinter import ttk, messagebox
 from ui_theme import configure_dialog
-from session_tools import Checkpoint, DEFAULT_LIMITS, DEFAULT_RECOVERY, preset
+from session_tools import Checkpoint, DEFAULT_LIMITS, DEFAULT_RECOVERY, checkpoint_summary, preset
 
 
 class ReliabilityUI:
@@ -43,6 +43,7 @@ class ReliabilityUI:
         def use_preset():
             try:
                 plan = preset(selection.get(), self.app.snapshot())
+                self.app.remember_queue()
                 self.app.tasks = plan['tasks']; self.app.loop.set(plan['loop'])
                 self.app.scan_roster_on_start.set(plan['scan_roster_on_start'])
                 training = plan['character_training']
@@ -78,6 +79,7 @@ class ReliabilityUI:
                 from task_queue import save_plan
                 plan = self.app.snapshot(); plan.update(options)
                 save_plan(self.app.plan_path, plan)
+                self.app.mark_saved(plan)
                 self.limits, self.recovery = options['session_limits'], options['recovery']
                 win.destroy()
             except Exception as exc: messagebox.showerror('设置未保存',str(exc),parent=win)
@@ -97,6 +99,7 @@ class ReliabilityUI:
         self.generation += 1
         generation = self.generation
         self.busy = True; self.app.start_button.configure(state='disabled')
+        self.app.set_queue_locked(True)
         self.app.status.set('正在自检窗口、权限和版本…')
         def work():
             try:
@@ -111,6 +114,7 @@ class ReliabilityUI:
         self.generation += 1
         if self.busy:
             self.busy = False
+            self.app.set_queue_locked(False)
             self.app.start_button.configure(state='normal')
             self.app.status.set('已取消启动')
 
@@ -118,6 +122,7 @@ class ReliabilityUI:
         rows, plan, base, resume, inspect_only, generation = value
         if generation != self.generation:return
         self.busy = False; self.app.start_button.configure(state='normal')
+        self.app.set_queue_locked(False)
         if self.app.closing: return
         from preflight import passed
         if passed(rows) and not inspect_only:
@@ -159,7 +164,14 @@ class ReliabilityUI:
         saved=self.checkpoint.load()
         if not saved:
             messagebox.showinfo('继续任务','没有可恢复的进度。',parent=self.root);return
-        if not messagebox.askyesno('继续上次任务',f"恢复上次保存的任务设置，已确认结算 {saved['total_duels']} 场。\n中断时尚未确认的战斗不会计入已完成场数。",parent=self.root):return
+        if self.app.editor_window.winfo_viewable() or self.app.assessment_editor_open():
+            messagebox.showinfo('继续任务','请先关闭编辑窗口。',parent=self.root)
+            return
+        text=f"{checkpoint_summary(saved)}，累计结算 {saved['total_duels']} 场。\n将载入上次的队列和设置，未确认的战斗不计入进度。"
+        action=saved['plan']['session_limits']['on_complete']
+        if action!='notify':
+            text+='\n完成后将'+{'sleep':'让电脑睡眠','close_game':'关闭游戏'}[action]+'。'
+        if not messagebox.askyesno('继续上次任务',text+'\n继续任务吗？',parent=self.root):return
         try:
             from duel_assist import load_config
             self.launch(saved['plan'],load_config(self.app.config_path),resume=saved)
