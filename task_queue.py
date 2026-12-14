@@ -5,6 +5,8 @@ import copy
 import json
 import logging
 import math
+import os
+import tempfile
 import time
 from pathlib import Path
 
@@ -32,6 +34,9 @@ def validate_plan(plan):
         raise ValueError("任务计划需要循环和加速开关")
     if not isinstance(plan.get("tasks"), list) or not plan["tasks"]:
         raise ValueError("请至少添加一项任务")
+    for index, task in enumerate(plan['tasks'], 1):
+        if not isinstance(task, dict):
+            raise ValueError(f'第 {index} 项任务必须是对象')
     if type(plan.setdefault('background_input', False)) is not bool:
         raise ValueError('后台输入开关必须为布尔值')
     if type(plan.setdefault('scan_roster_on_start', True)) is not bool:
@@ -113,7 +118,7 @@ def load_plan(path):
     plan=json.loads(path.read_text(encoding="utf-8-sig"))
     custom=plan.get('custom_assessment',{}) if isinstance(plan,dict) else {}
     if isinstance(custom,dict) and 'calibration_restore' in custom:
-        from assessment_custom import validate_profile
+        from assessment_custom import default_profile, validate_profile
         restored=validate_profile(custom['calibration_restore'])
         if any(row['enabled'] and row.get('slot')=='probe' for row in restored['rows']):
             restored=default_profile()
@@ -121,11 +126,67 @@ def load_plan(path):
     return validate_plan(plan)
 
 
+class PlanReadError(ValueError):
+    """Unreadable plan; callers must not silently overwrite the original."""
+
+
+def plan_backup(path):
+    return path.with_name(path.name + '.last-good')
+
+
+def recoverable_plan(path):
+    try:
+        return read_saved_plan(plan_backup(path))
+    except PlanReadError:
+        return None
+
+
+def read_saved_plan(path):
+    try:
+        if not path.is_file():
+            raise FileNotFoundError(path.name)
+        return load_plan(path)
+    except json.JSONDecodeError as exc:
+        raise PlanReadError(f'{path.name} 第 {exc.lineno} 行第 {exc.colno} 列 JSON 无效') from exc
+    except (OSError, ValueError, AttributeError, TypeError, KeyError) as exc:
+        raise PlanReadError(f'{path.name}：{exc}') from exc
+
+
+def atomic_plan_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name+'.',
+                                     suffix='.tmp', delete=False) as stream:
+        temporary = Path(stream.name)
+        try:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        except BaseException:
+            stream.close()
+            temporary.unlink(missing_ok=True)
+            raise
+    try:
+        temporary.replace(path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
 def save_plan(path, plan):
-    validate_plan(plan)
-    temporary = path.with_suffix(".tmp")
-    temporary.write_text(json.dumps(plan, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    temporary.replace(path)
+    checked = validate_plan(copy.deepcopy(plan))
+    data = (json.dumps(checked, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    # Save the valid candidate before promoting it. Invalid inputs change neither file.
+    atomic_plan_write(plan_backup(path), data)
+    atomic_plan_write(path, data)
+
+
+def restore_plan(path, plan):
+    checked = validate_plan(copy.deepcopy(plan))
+    # Keep corrupt bytes separate, never replace an older preserved file.
+    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=path.name+'.',
+                                     suffix='.damaged', delete=False) as preserved:
+        preserved.write(path.read_bytes())
+        backup_path = Path(preserved.name)
+    save_plan(path, checked)
+    return backup_path
 
 
 def task_config(base, task, fast=True, character_training=None):

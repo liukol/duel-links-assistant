@@ -6,8 +6,88 @@ from game_vision import crop, text_target
 from duel_policy import Command
 
 
+def _field_cards(scene, own):
+    """Calibrated main zones. Empty slots also have outlines on some mats."""
+    gray = cv2.cvtColor(scene, cv2.COLOR_RGB2GRAY).astype(np.int16)
+    y, stat_top, pitch = (49, 79, 103) if own else (65, 9, 97)
+    for x in (163 - pitch, 163, 163 + pitch):
+        body = gray[y-20:y+20, x-51:x+51]
+        edges = np.abs(np.diff(body, axis=1)) >= 29
+        rails = cv2.morphologyEx(edges.astype('uint8'), cv2.MORPH_OPEN, np.ones((7, 1), np.uint8)).mean(axis=0)
+        upright = min(rails[16:26].max(), rails[77:87].max()) >= .30
+        sideways = min(rails[1:11].max(), rails[91:101].max()) >= .30
+        if not (upright or sideways):
+            continue
+        # The ATK/DEF digits have a dark outline even on modified values.
+        # Dense card descriptions and modal panels are not stat labels.
+        label = gray[stat_top:stat_top+35, x-43:x+43]
+        shadow = cv2.dilate((label < 38).astype('uint8'), np.ones((5, 5), np.uint8))
+        stats = .12 < (label < 38).mean() < .46 and (shadow & (label > 112)).mean() > .11
+        # Opponent sets have no stats. Check both long edges of the back,
+        # the horizontal aspect ratio and the dark, textured centre together.
+        back = sideways and (body[:, 29:73] < 30).mean() > .62 and all(
+            (np.abs(np.diff(gray[a:a+10, x-36:x+36], axis=0)) > 36).mean(axis=1).max() > .52
+            for a in (y-34, y+24))
+        texture = edges[:, 29:72].mean()
+        if (stats and texture > .08) or (back and texture > .04):
+            yield x, y
+
+
+def _hand_cards(scene):
+    """Count exposed cards by their long edges, never by the width of the floor."""
+    gray = cv2.cvtColor(scene, cv2.COLOR_RGB2GRAY)[:121]
+    lines = cv2.createLineSegmentDetector(cv2.LSD_REFINE_NONE).detect(gray)[0]
+    if lines is None:
+        return
+    # Intersect the tilted edges with the click row. Cluster several borders
+    # of one card, then check the illustration and the visible text strip.
+    rails = sorted(round(x+(60-y)*(xx-x)/(yy-y)) for x, y, xx, yy in lines.reshape(-1, 4)
+                   if abs(yy-y) >= 59 and abs(xx-x) < .15*abs(yy-y))
+    groups = []
+    for x in rails:
+        if not groups or x - groups[-1][-1] > 14:
+            groups.append([])
+        groups[-1].append(x)
+    sides = [round(np.median(group)) for group in groups]
+    for left, right in zip(sides, sides[1:]):
+        if not 36 <= right-left <= 105:
+            continue
+        face = gray[30:99, left+5:right-5].astype(np.int16)
+        text = gray[98:, left+5:right-5].astype(np.int16)
+        if ((text > 147).mean() > .08 and (np.abs(np.diff(text, axis=0)) > 40).mean() > .075
+                and (np.abs(np.diff(face, axis=1)) > 26).mean() > .08):
+            yield (left+right)//2, 60
+
+
+def _selection_cards(scene):
+    """Each target has its own thin red or blue frame, even for touching cards."""
+    r, g, b = scene.astype(np.int16).transpose(2, 0, 1)
+    for side in (r-b, b-r):
+        rail = (side > 86) & (np.maximum(r, b) > g+58)
+        for x in range(63, 660, 107):
+            rows = rail[:, x-28:x+28].mean(axis=1) > .55
+            cols = rail[29:76, x-56:x+56].mean(axis=0) > .70
+            upright = rows[:5].any() and rows[104:110].any() and cols[15:22].any() and cols[90:97].any()
+            sideways = rows[15:20].any() and rows[89:94].any() and cols[:6].any() and cols[106:].any()
+            face = g[26:82, x-28:x+28]
+            if (upright or sideways) and rows.sum() < 30 and (np.abs(np.diff(face, axis=1)) > 25).mean() > .05:
+                yield x, 54
+
+
 def cards(image, roi, minimum_height=.035):
     scene=np.asarray(crop(image,roi).convert('RGB'))
+    # Only the stock Steam canvas and ROI calibration have these anchors.
+    # Do not fall through to the colour heuristic on an unconfirmed slot.
+    if image.size == (1626, 971):
+        bounds = tuple(round(v*n) for v, n in zip(roi, image.size*2))
+        slots = {
+            (650, 517, 980, 631): _field_cards(scene, True),
+            (650, 311, 980, 430): _field_cards(scene, False),
+            (593, 837, 987, 966): _hand_cards(scene),
+            (483, 588, 1143, 716): _selection_cards(scene),
+        }.get(bounds)
+        if slots is not None:
+            return sorted({((bounds[0]+x)/image.width, (bounds[1]+y)/image.height) for x, y in slots})
     hsv=cv2.cvtColor(scene,cv2.COLOR_RGB2HSV)
     mask=(((hsv[:,:,0]<38)&(hsv[:,:,1]>65)&(hsv[:,:,2]>90)) |
           ((hsv[:,:,0]>38)&(hsv[:,:,0]<88)&(hsv[:,:,1]>75)&(hsv[:,:,2]>85))).astype('uint8')*255

@@ -20,6 +20,8 @@ config.live.json
 config.local.json
 progress.json
 task_plan.json
+task_plan.json.last-good
+task_plan.json.*.damaged
 ui_settings.json
 session_checkpoint.json
 orb_daily.json

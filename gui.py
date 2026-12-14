@@ -20,7 +20,8 @@ from release_notice import VERSION, show_notice
 from update_ui import UpdateUI
 from duel_assist import GATE_LEVELS, ROOT, GameWindow, live_session_lock, load_config
 from window_layout import WINDOW_RESOLUTIONS, change_game_display
-from task_queue import KINDS, TaskRunner, load_plan, save_plan, task_config, validate_plan
+from task_queue import (DEFAULT_PLAN, KINDS, TaskRunner, PlanReadError, load_plan, read_saved_plan,
+                        recoverable_plan, restore_plan, save_plan, task_config, validate_plan)
 from session_tools import checkpoint_summary
 
 class QueueHandler(logging.Handler):
@@ -35,7 +36,7 @@ class AssistantUI:
     def __init__(self, root, config_path, autostart=False, force_cleanup=True, resume_boss_duels=0, idle_pve=False):
         self.root, self.config_path = root, config_path
         self.plan_path = ROOT / 'task_plan.json'
-        plan = load_plan(self.plan_path)
+        plan = read_saved_plan(self.plan_path) if self.plan_path.exists() else load_plan(self.plan_path)
         self.tasks = copy.deepcopy(plan['tasks'])
         self.queue_history = deque(maxlen=20)
         self.saved_tasks = copy.deepcopy(self.tasks)
@@ -1011,6 +1012,7 @@ class AssistantUI:
             self.sync_animation_speed()
         except Exception as e:messagebox.showerror('配置错误',str(e))
     def run_worker(self):
+        logging.info('DL_DIAGNOSTIC_SESSION_START')
         try:
             result=self.runner.run();self.events.put(('done',self.runner.stop_reason or ('本轮任务列表执行结束' if self.runner.completed_naturally else '已停止，进度已保存')))
         except Exception as error:
@@ -1273,7 +1275,31 @@ def main():
     if (ROOT/'launcher_payload.py').is_file():
         from launcher_payload import ensure_launcher
         ensure_launcher(ROOT)
-    (ROOT/'diagnostics').mkdir(exist_ok=True);root=tk.Tk();AssistantUI(root,args.config,args.autostart,not args.skip_initial_cleanup,args.resume_boss_duels,args.idle_pve)
+    (ROOT/'diagnostics').mkdir(exist_ok=True)
+    root = tk.Tk()
+    try:
+        AssistantUI(root,args.config,args.autostart,not args.skip_initial_cleanup,args.resume_boss_duels,args.idle_pve)
+    except PlanReadError as exc:
+        path = ROOT/'task_plan.json'
+        recovered = recoverable_plan(path)
+        if recovered is None:
+            recovered = copy.deepcopy(DEFAULT_PLAN)
+            title = '使用默认计划'
+            prompt = '没有可用备份。是否使用默认计划？损坏原件将另存，不会自动开始任务。'
+        else:
+            title = '恢复任务计划'
+            prompt = '是否恢复上次保存的计划？损坏原件将另存，不会自动开始任务。'
+        if not messagebox.askyesno(title, f'{exc}\n{prompt}', parent=root):
+            root.destroy()
+            return
+        try:
+            restore_plan(path, recovered)
+        except OSError as error:
+            messagebox.showerror('恢复失败', str(error), parent=root)
+            root.destroy()
+            return
+        # Recover and inspect the plan before starting any game actions.
+        AssistantUI(root,args.config,False,not args.skip_initial_cleanup,args.resume_boss_duels,False)
     if args.update_healthcheck: root.after(500, lambda: args.update_healthcheck.write_text('ready',encoding='utf-8'))
     root.mainloop()
 if __name__=='__main__':main()

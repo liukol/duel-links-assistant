@@ -233,7 +233,9 @@ class SettlementTests(unittest.TestCase):
             j.attack_power=3200
             j.state='attack_target'
             with patch.object(orb,'region',return_value=[]),patch.object(orb,'phase_visible',return_value=False):
-                self.assertEqual(j.step(f,None,'你战斗',3)[0],orb.px(912,468))
+                # A visible ATK in the shared zone isn't a targeting prompt.
+                self.assertIsNone(j.step(f,None,'你战斗',3))
+                self.assertEqual(j.state,'battle')
 
     def test_budget_for_interruption(self):
         self.assertFalse(orb.enough_damage([3200],800,0,True))
@@ -345,10 +347,12 @@ class SettlementTests(unittest.TestCase):
                 self.assertEqual(orb.Jaden({}).modal(f,None)[1],expected)
 
     def test_support_priority(self):
-        with patch.object(orb,'board_load',return_value=(1,True)),patch.object(orb,'field_stats',side_effect=[[(3500,(813,329))],[(1900,(813,607))]]):
+        with patch.object(orb,'enemy_backrow_visible',return_value=True),patch.object(orb,'board_load',return_value=(1,True)),patch.object(orb,'field_stats',side_effect=[[(3500,(813,329))],[(1900,(813,607))]]):
             self.assertIsNone(orb.support_choice(None,None,{'book','cyclone'},1))
             self.assertEqual(orb.support_choice(None,None,{'book','cyclone'},2),'cyclone')
-            self.assertEqual(orb.support_choice(None,None,{'book'},2),'book')
+            # A real follow-up: 1900 cannot clear 3500 ATK but beats 1500 DEF.
+            with patch.object(orb,'line',return_value='1500'):
+                self.assertEqual(orb.support_choice(None,Mock(),{'book'},2),'book')
 
     def test_enemy_slot_needs_two_borders(self):
         f=Image.new('RGB',(1626,971))

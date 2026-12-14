@@ -5,9 +5,9 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 from ui_theme import configure_dialog, px
 
-VERSION = 'v0.5.33 · 2026.12.13'
-NOTICE_ID = 'v0.5.33'
-BODY = '新增游城十代角色对战和收益分析，优化融合、连锁、攻击选点和任务中断恢复。角色对战需要游戏保持前台，含此任务的队列会关闭战斗辅助、动画加速和角色扫描。'
+VERSION = 'v0.5.34 · 2026.12.14'
+NOTICE_ID = 'v0.5.34'
+BODY = '改善十代角色对战：降低场地背景对连锁、融合选材、落位和攻击目标识别的干扰。修复已复现的选材卡顿与结算漏读，攻击前重新核对战况；匹配前核验卡组后再比较多条融合路线。看不清时不会盲点确认。'
 
 
 def should_show(path):

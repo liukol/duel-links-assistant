@@ -1,9 +1,11 @@
 """Character Deck Duel. Only visual input, never uses PvE helpers."""
 import json
 import logging
+import os
 import re
 import time
 import unicodedata
+from functools import lru_cache
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -105,13 +107,105 @@ def blue_ratio(frame,rect):
     return ((a[:,:,2]-a[:,:,0])>39).mean()
 
 
-def card_matches(frame,hand=False):
+def hand_card_surface(frame,x,y):
+    """A recognised hand illustration must sit above the bright card text panel."""
+    # In a fanned hand the text panel is ~40 px below the matched art
+    # and tilts back towards the centre of the hand ROI (x=774). The
+    # outermost cards may expose only the last four rows above y=958.
+    panel_x=x+round((774-x)/20)
+    top=max(925,y+30)
+    if top+4>958:return False
+    tile=np.asarray(frame.crop((panel_x-12,top,panel_x+13,958)),dtype=np.int16)
+    r,g,b=tile.transpose(2,0,1)
+    light=(r>=142)&(g>=139)&(b>=118)&(r+28>=b)
+    rows=light.mean(axis=1)>.24
+    if rows.sum()>=4:return True
+    # A tilted corner can clip the fourth row. Require four consecutive
+    # rows in the inner strip AND three across the full strip at the edge.
+    return (abs(panel_x-x)>=5 and rows[-3:].all() and
+            (light[-4:,5:-5].mean(axis=1)>.24).all())
+
+
+def _frame_color(frame,name,rect):
+    # The title and side frame are outside the illustration we matched.
+    r,g,b=np.asarray(frame.crop(rect),dtype=np.int16).transpose(2,0,1)
+    if name=='trap':return ((r>g+45)&(b>g+25)).mean()
+    if name in ('neos','gardna','alias','mole'):return ((r>b+45)&(g>b+20)).mean()
+    return ((g>r+45)&(b>r+25)).mean()
+
+
+def _spell_header_surface(frame,name,x,y):
+    # The pale pavement can match Contact's artwork AND pass the pale lower
+    # text-panel check. The teal printed header is a second physical cue,
+    # outside the art score and at the matched card's own tilt/height.
+    return _frame_color(frame,name,(x-13,y-60,x+14,y-42))>=.28
+
+
+def _complete_six_card_fan(frame,view,patterns,picks):
+    """Only fill gaps in a six-slot fan confirmed by ordinary panel-checked hits."""
+    import cv2
+    if len(patterns)<2 or not 3<=len(picks)<6:return picks
+    # The visible left artwork centres follow a 47 px pitch on a shallow arc.
+    slots=[(774+47*i,902+round(1.7*i*i)) for i in range(-3,3)]
+    placed={}
+    for name,x,y in picks:
+        if x>880:x-=20  # Uncovered last card can match at its full-art centre.
+        i=round((x-slots[0][0])/47)
+        if not 0<=i<6 or i in placed:return picks
+        sx,sy=slots[i]
+        if abs(x-sx)>5 or abs(y-sy)>7:return picks
+        if _frame_color(frame,name,(x-12,y-60,x+12,y-47))<.50:return picks
+        placed[i]=(name,x,y)
+    if max(placed)-min(placed)<3:return picks
+
+    independent=[]
+    for i,(sx,sy) in enumerate(slots):
+        if i in placed:continue
+        # Use complementary strips: one may be occluded or nearly featureless.
+        # Search only +/-5 px horizontally, +/-7 vertically in the empty slot.
+        ranked=[]
+        for name,pattern in patterns.items():
+            best=(-1,0,0)
+            for a,b in ((4,23),(22,39)):
+                x0,y0=sx-589-19+a-5,sy-852-27-7
+                roi=view[y0:y0+55+14,x0:x0+b-a+10]
+                scores=cv2.matchTemplate(roi,pattern[12:67,a:b],cv2.TM_CCOEFF_NORMED)
+                _,score,_,(dx,dy)=cv2.minMaxLoc(scores)
+                best=max(best,(score,sx+dx-5,sy+dy-7))
+            ranked.append((*best,name))
+        ranked.sort(reverse=True)
+        score,x,y,name=ranked[0]
+        margin=score-ranked[1][0]
+        if score<.75 or margin<.06:continue
+        title=_frame_color(frame,name,(x-12,y-60,x+12,y-47))
+        if title<.50:continue
+        panel=hand_card_surface(frame,x,y)
+        # Only the outer left text box can fall entirely below the viewport.
+        side=_frame_color(frame,name,(x-27,y-20,x-21,y+20)) if not panel and i==0 else 0
+        if panel or (y>=915 and side>=.30):
+            placed[i]=(name,x,y)
+        # A blurred neighbour must not veto an independently verified card.
+        # Count only the original full-panel anchors; never bootstrap from strips.
+        if (len(picks)>=4 and score>=.85 and margin>=.15 and title>=.75
+                and abs(x-sx)<=4 and abs(y-sy)<=4 and (panel or side>=.45)):
+            independent.append((name,x,y))
+    if len(placed)==6:return list(placed.values())
+    return picks+independent if independent else picks
+
+
+def card_matches(frame,hand=False,*,extra=False):
     import cv2
     from jaden_features import FEATURES
+    if extra:
+        from jaden_extra import BASE, EXTRA_ART
+        # Only named base portraits have independent client detail captures.
+        # A legacy generic match must not mask a verified portrait in this grid.
+        FEATURES={k:v for k,v in {**FEATURES,**EXTRA_ART}.items() if k in BASE}
     x0,y0,x1,y1=(589,852,959,958) if hand else (505,590,1120,813)
     view=cv2.GaussianBlur(np.asarray(frame.crop((x0,y0,x1,y1))),(7,7),2)
     size=79 if hand else 54
     found=[]
+    patterns={}
     for name,colors in FEATURES.items():
         if hand and name not in ('fusion','gardna','alias','mole','neos','trap','cyclone','book','instant','poly'):continue
         pattern=cv2.resize(np.asarray(colors,dtype=np.uint8),(size,size),interpolation=cv2.INTER_CUBIC)
@@ -128,6 +222,7 @@ def card_matches(frame,hand=False):
             elif (abs(y-638)>9 and abs(y-757)>9) or min(abs(x-mid) for mid in (545,652,759,866,973,1080))>14:continue
             found.append((score,name,x,y))
         if hand:
+            patterns[name]=pattern
             # With six cards only the left portion of each illustration is visible.
             # On the right of a five-card fan the adjacent card covers
             # the last two columns of Raigeki Break's visible artwork.
@@ -140,9 +235,46 @@ def card_matches(frame,hand=False):
                 if 889<=y+y0+27<=929:found.append((score-.09,name,x+x0+15,y+y0+27))
     picks=[]
     for _,name,x,y in sorted(found,reverse=True):
+        if hand and not hand_card_surface(frame,x,y):continue
+        if hand and name=='instant' and not _spell_header_surface(frame,name,x,y):continue
         if not any(abs(x-u)<(40 if hand else 51) and abs(y-v)<50 for _,u,v in picks):
             picks.append((name,x,y))
+    if hand:picks=_complete_six_card_fan(frame,view,patterns,picks)
     return [(k,px(x,y)) for k,x,y in sorted(picks,key=lambda v:v[1])]
+
+
+def _level_seven_slot(frame,reader,pos):
+    # Snap descriptor jitter to this portrait's own level digit. Several level
+    # nine additions can precede base cards; never infer identity by column.
+    x,y=round(pos[0]*1626),round(pos[1]*971)
+    sx=545+107*round((x-545)/107)
+    sy=638 if y<698 else 757
+    return (545<=sx<=1080 and abs(x-sx)<=3 and abs(y-sy)<=3
+            and line(frame,reader,(sx+3,sy-55,sx+20,sy-32),.90)=='7')
+
+
+# Artwork sample from the verified Miracle Fusion choice; scoped to this modal,
+# never added to the general card/hand recognition rules.
+_DIVINE_SAMPLE = 'c-jrmSyK`L007`$(OWM))YLRJHBIAm*x`X?*)f(HAt?fJtRSqd3!>ataxBXREU>_`-1jAH3>1hRW>%w_HNExFQ$Hf#zn5=KGcIPG6HJ|1m5rzc7lP<~{k2195ILN}&?||Qd3sGd2|mBhpEzY!-hH_`LFor=^8Q8Omg4zEiD1|O-BALA5;@PTe(KSWLBf86>OL$UQ1Sa>#$f~+D%B91o=u>fEcyV^KU|zUw=jKna+W{GJ~StB>!XtAi4M35i$}<$F5gYpc4(8Cd;Hju;k%<NR+~<GIf>kX;29ls8&h3YDS0Nh_xOpU0xo0oX9xfGHBZUoA=xbRk`Q?2&$SEop#siDt*n?I+>B1yEub_0dKr2|`b4?-Qjk!DJoE8@%&cL0Dcpz`{2qx$Dxem44&iKx<b_g6SG*|}Jtk0*MZ<cjoz^Z-si5&?aLkA}%)yGzB2^oVJyXPO^_q+`c*KYJ5Ql026f*!m!>nNgyqlaSeMMJ4oz)>OjSmxAUT`pQ)d0^sZCr<CZau==iZMX$c@ckrGkt^i?5a#W;#Ob(vt<f+<x8?rEj-5OT!SS;I^_d}d~_rKq8MN;01P(s3J8o%KfZA24-4If!-sIIloSw*q@r>qJcXK=xggK~3QR?m2Gu<QyU%7~5zbkcm6MMtf_~YLk4Pabg;$|WQf+bBF+{fA)aRp%;edk9DT*nXn*cj4Z@X^KQmRa1DMLuA1>+hXUc(R#8V$$1rPvaIiBbvm8`{3na`#&3?sm9ach;&%C96)6Fp&(o6YE%_=AtTStl-5K%PA$@^mJ(Fm-qfo)AjBx_NIXqvzl~NfxDqZy;JV(!FnfIY}Y<~vDsIuDQ%8gri+fxoBpky|KMA`SwpB0oGJOT?;FV`oon?>9um*gN^hI#PB}s+8f~&svVY%6fBHcF{<Xfn*J|%}iLEZRQOJL+r7PudzFwxwc!ezNbppNW&cDB(_cspqiwD2j{{gp!o~!'
+def divine_fusion_slot(frame):
+    if frame.size!=(1626,971):
+        return None
+    import base64,zlib
+    from PIL import Image
+    ref=np.frombuffer(zlib.decompress(base64.b85decode(_DIVINE_SAMPLE)),dtype=np.uint8).astype(float)
+    sample=np.asarray(frame.crop((523,614,572,660)).resize((16,16),Image.Resampling.LANCZOS),dtype=float).ravel()
+    score=float(np.dot(ref-ref.mean(),sample-sample.mean())/
+                max(1.,np.linalg.norm(ref-ref.mean())*np.linalg.norm(sample-sample.mean())))
+    if score<.975 or np.abs(ref-sample).mean()>11:
+        return None
+    # Adjacent options show bright monster stars on their card top. Don't use
+    # the exception with an ambiguous multi-card menu.
+    for x in (652,759,866,973,1080):
+        a=np.asarray(frame.crop((x-25,589,x+23,608)),dtype=np.int16)
+        red,green,blue=a[:,:,:3].transpose(2,0,1)
+        if ((red>190)&(green>135)&(red-blue>80)&(green-blue>65)).sum()>55:
+            return None
+    return px(545,639)
 
 
 def phase_visible(frame):
@@ -166,22 +298,30 @@ def phase_button(frame, turn, battle):
 
 
 def placement(frame,reader):
-    # Manual zone selection can appear for spells as well as monsters.
+    # Search for both actual highlight rails in one fixed slot. A bright or
+    # warm mat changes the total gold area; it does not choose a destination.
     pixels=np.asarray(frame.crop((652,447,976,742)),dtype=np.int16)
     r,g,b=pixels.transpose(2,0,1)
     gold=(r>203)&(g>188)&(b<r-31)
-    if gold.mean()<.028:return False
-    msg=line(frame,reader,(625,300,1000,339),.55)
-    if '选择' not in msg or '状态' not in msg:return False
+    choices=[]
     for y in (566,680,466):
         for x in (813,709,917):
             if y==466 and x==813:continue
             row=gold[max(0,y-447-40):y-447+40]
-            left=row[:,x-652-45:x-652-26]
-            right=row[:,x-652+26:x-652+45]
-            if min(left.mean(axis=0).max(),right.mean(axis=0).max())>.68:
-                return px(x,y),'选择高亮空位'
-    return None
+            lx=x-652-45;rx=x-652+26
+            left=row[:,lx:x-652-26]
+            right=row[:,rx:x-652+45]
+            l=left.mean(axis=0).argmax()
+            rc=right.mean(axis=0).argmax()
+            pair=left[:,l]&right[:,rc]
+            if (pair.mean()>.68 and abs((rx+rc)-(lx+l)-78)<=12
+                    and min(np.abs(np.diff(left.astype(np.int8),axis=1)).mean(axis=0).max(),
+                            np.abs(np.diff(right.astype(np.int8),axis=1)).mean(axis=0).max())>.60):
+                choices.append((x,y))
+    if not choices:return False
+    msg=line(frame,reader,(625,300,1000,339),.55)
+    if '选择' not in msg or '状态' not in msg:return False
+    return px(*choices[0]),'选择高亮空位'
 
 
 def field_stats(frame,reader,enemy=False):
@@ -190,32 +330,164 @@ def field_stats(frame,reader,enemy=False):
         (x,y) for y in (508,607) for x in (714,813,912)]
     for x,y in lanes:
         text=line(frame,reader,(x-48,y-12,x+48,y+12),.60)
-        if enemy and re.fullmatch(r'[AR]TK[0-9SO-]+',text):
-            text=text.replace('O','0').replace('TK-','TK')
-        value=re.fullmatch(r'[AR]TK(\d{1,5})',text)
-        if value:
-            yield int(value[1]),(x,y)
-        elif re.fullmatch(r'[AR]TK[0-9]*S[0-9]{2}',text) and len(text)<=8:
-            # The outlined 5 in 3500 is often read as S on a glowing field.
-            yield int(text[3:].replace('S','5')),(x,y)
+        text=re.sub(r'(?<=\d)[.:·](?=\d)','',text)
+        value=re.fullmatch(r'[AR]TK-?([0-9SO]{1,5})',text)
+        if value and any(d.isdigit() for d in value[1]):
+            yield int(value[1].replace('O','0').replace('S','5')),(x,y)
+            continue
+        # Sharp Shark's shared-slot ATK reads ATK.2800 in the normal crop.
+        # Do not relax DEF, unlabeled readings, own zones or the normal crop:
+        # require high confidence and the *same* digits in a shifted crop.
+        if enemy and y==425 and reader is not None:
+            dotted=re.fullmatch(r'ATK[.:·]([0-9]{1,5})',text)
+            if (dotted and line(frame,reader,(x-48,413,x+48,437),.85)==text
+                    and line(frame,reader,(x-49,409,x+48,433),.93)==f'ATK{dotted[1]}'):
+                yield int(dotted[1]),(x,y)
+
+
+def _shared_attack_art(frame,pos):
+    # The attack detail window hides the numbers, but ends above this card
+    # strip. This fingerprint can keep a veto alive, never pick a target.
+    x,y=pos
+    return np.asarray(frame.crop((x-21,y+61,x+24,y+86)).convert('L'),dtype=np.float32)
+
+
+def _remember_shared_attacks(frame,stats,memory):
+    for atk,pos in stats:
+        if pos[1]==425:
+            art=_shared_attack_art(frame,pos)
+            if art.std()>22:
+                memory[pos]=(atk,art)
+
+
+def _lost_shared_attack(frame,power,preferred,stats,memory):
+    """A fresh read supersedes the same-slot veto from this turn."""
+    if frame is None or power<=0:return False
+    if preferred is not None and preferred[1]!=425:return False
+    visible={pos:atk for atk,pos in stats}
+    for pos,(atk,old) in memory.items():
+        if pos in visible:continue
+        art=_shared_attack_art(frame,pos)
+        if art.std()>22 and np.corrcoef(old.ravel(),art.ravel())[0,1]>=.985:
+            visible[pos]=atk
+    if preferred is not None:return visible.get(preferred,-1)>=power
+    return any(pos[1]==425 for pos in visible) and all(atk>=power for atk in visible.values())
+
+
+def enemy_defenders(frame,reader,attackers):
+    """Face-up defense has an explicit DEF label; the upper ATK is bare digits."""
+    if frame is None or reader is None:return
+    attack_lanes={pos for _,pos in attackers}
+    for x,y in ((714,329),(813,329),(912,329),(714,425),(912,425)):
+        if (x,y) in attack_lanes:continue
+        shown=line(frame,reader,(x-47,y-10,x+47,y+10),.68)
+        if not re.fullmatch(r'[0-9SO]{1,5}',shown) or not any(d.isdigit() for d in shown):
+            continue
+        defense=line(frame,reader,(x-47,y+10,x+47,y+30),.65)
+        value=re.fullmatch(r'DEF-?([0-9SO]{1,5})',defense)
+        if value and any(d.isdigit() for d in value[1]):
+            yield int(value[1].replace('O','0').replace('S','5')),(x,y)
 
 
 def opponent_lp(frame,reader):
     # The upper left LP counter is printed on a sloping banner.
     panel=frame.crop((474,112,621,206)).rotate(-16,expand=True).crop((28,38,153,90))
     value=line(panel,reader,(0,0,125,52),.93)
-    if re.fullmatch(r'[1-9][0-9]{1,4}',value):
+    if re.fullmatch(r'[1-9][0-9]{0,4}',value):
         return int(value)
 
 
+def verified_duel_outcome(frame,reader,text=''):
+    """Interpret the result title, not the presence of a replay button."""
+    outcomes=('你赢了','你输了','平局结束')
+    hits=[outcome for outcome in outcomes if outcome in text]
+    if len(hits)==1:return hits[0]
+    if hits or frame is None or reader is None or frame.size!=(1626,971):return ''
+    # The headline animates high above the old (452:593) crop. Run only
+    # after the caller found a result footer; avoid generic '好' on dialogs.
+    headline=line(frame,reader,(646,306,982,437),.90)
+    return headline if headline in outcomes else ''
+
+
 def board_load(frame):
-    """Return occupied main monster zones and whether a back row may interfere."""
+    """Legacy potential blocker count, not proof of either empty or occupied."""
     import cv2
-    def occupied(x,y):
+    from jaden_lane_evidence import empty_at
+
+    def may_be_occupied(x,y,top):
+        # A noisy printed floor can look like card art. Only geometry that
+        # positively establishes an empty slot can rule out that false alarm.
+        if empty_at(frame,x,top):return False
         tile=np.asarray(frame.crop((x-27,y-28,x+27,y+28)))
         return cv2.Canny(tile,60,130).mean()>27
-    lanes=(714,813,912)
-    return sum(occupied(x,379) for x in lanes),any(occupied(x,278) for x in lanes)
+    return (sum(may_be_occupied(x,379,334) for x in (714,813,912)),
+            any(may_be_occupied(x,278,243) for x in (719,813,906)))
+
+
+def _empty_monster_outline(frame,x,top):
+    """Require the pale top and both rails of an empty zone, not just low texture."""
+    from jaden_lane_evidence import empty_at
+    if empty_at(frame,x,top):return True
+    # The old neutral outline remains an independent positive signal; a bare
+    # color patch, or merely not seeing a card, cannot pass either version.
+    # Broken pavement behind an empty zone can have more edges than a card.
+    # A horizontal set card leaves the top intact, but covers the rails and centre.
+    tile=np.asarray(frame.crop((x-38,top-5,x+38,top+76)),dtype=np.int16)
+    light=tile.mean(axis=2)
+    pale=(np.ptp(tile,axis=2)<28)&(light>110)&(light<225)
+    rim=pale[2:-2]&(light[2:-2]>np.maximum(light[4:],light[:-4])+15)
+    if rim[2:5,14:62].mean(axis=1).max()<.75:return False
+    rails=pale[:,2:-2]&(light[:,2:-2]>(light[:,4:]+light[:,:-4])/2+15)
+    for side in (rails[12:76,2:11],rails[12:76,-11:-2]):
+        if side.any(axis=1).mean()<.30:return False
+    centre=tile[23:73,14:62]
+    peak=centre.max(axis=2)
+    ink=(peak<45)|(peak>230)|(peak-centre.min(axis=2)>75)
+    return bool(ink.mean()<.25 and (peak<45).mean()<.06)
+
+
+def _clear_except(frame,occupied):
+    # Check the three main zones AND both shared zones. Never infer from
+    # monster-zone outlines that the backrow is empty or a lethal is safe.
+    zones=((714,329),(813,329),(912,329),(714,425),(912,425))
+    if occupied is not None and occupied not in zones:return False
+    return all(_empty_monster_outline(frame,x,334 if label==329 else 424)
+               for x,label in zones if (x,label)!=occupied)
+
+
+def _half_mole(frame,reader,own,enemies):
+    """Inspect one halved Grand Mole only with a single, fully visible blocker."""
+    if frame is None or reader is None or len(enemies)!=1 or enemies[0][0]<1900:return None
+    candidates=[unit for unit in own if unit[0]==450 and unit[1][1]==607]
+    if len(candidates)!=1:return None
+    _,(x,y)=candidates[0]
+    if line(frame,reader,(x-48,y+10,x+48,y+32),.80)!='150':return None
+    import cv2
+    from jaden_features import FEATURES
+    # A 450/150 readout alone is not an identity. Require centred, distinctive
+    # field artwork at the same lane before even opening the attack menu.
+    view=cv2.GaussianBlur(np.asarray(frame.crop((x-31,y-76,x+31,y-12))),(5,5),1.5)
+    scores={}
+    for name,colors in FEATURES.items():
+        art=cv2.resize(np.asarray(colors,dtype=np.uint8),(52,52),interpolation=cv2.INTER_CUBIC)
+        result=cv2.matchTemplate(view,art[7:-7,7:-7],cv2.TM_CCOEFF_NORMED)
+        _,score,_,(dx,dy)=cv2.minMaxLoc(result)
+        if name=='mole' and (abs(dx-12)>5 or abs(dy-14)>5):return None
+        scores[name]=score
+    mole=scores.pop('mole')
+    if mole<.80 or mole-max(scores.values())<.12:return None
+    if any(enemy_defenders(frame,reader,enemies)):return None
+    if _clear_except(frame,enemies[0][1]):return candidates[0]
+    return None
+
+
+def _half_mole_menu(frame,reader):
+    # The on-device OCR can omit 鼹. Never accept a fuzzy name alone:
+    # verify both current stats and the actual return-to-hand effect.
+    return (line(frame,reader,(584,232,980,268),.80) in ('新空间人大地鼹鼠','新空间人大地鼠')
+            and line(frame,reader,(752,266,882,306),.80)=='ATK/450'
+            and line(frame,reader,(899,266,1022,306),.80)=='DEF/150'
+            and '对手怪兽和此卡放回持有者的手牌' in line(frame,reader,(584,355,1036,382),.80))
 
 
 def enough_damage(powers,life,blockers,backrow):
@@ -225,20 +497,256 @@ def enough_damage(powers,life,blockers,backrow):
     return sum(free)>=life
 
 
+def attack_plan(allies,enemies,life=None):
+    """First attack and best visible outcome: removed monsters, LP damage.
+
+    Only face-up attack-position observations belong in enemies. A strict
+    power edge avoids mutual destruction. Replan after every actual attack.
+    """
+    allies=tuple(sorted(allies))
+    enemies=tuple(sorted(enemies))
+
+    def rank(result):
+        removed,damage,win_at=result
+        return (bool(win_at),-win_at if win_at else removed,damage)
+
+    @lru_cache(None)
+    def search(ours,theirs,left):
+        if not ours:return (0,0,0),None
+        if not theirs:
+            direct=0
+            for attacks,(p,_) in enumerate(reversed(ours),1):
+                direct+=p
+                if left is not None and direct>=left:
+                    return (0,direct,attacks),(ours[-1],None)
+            return (0,direct,0),(ours[-1],None)
+        best,move=(0,0,0),None
+        for i,ally in enumerate(ours):
+            for j,enemy in enumerate(theirs):
+                if ally[0]<=enemy[0]:continue
+                dealt=ally[0]-enemy[0]
+                if left is not None and dealt>=left:
+                    candidate=(1,dealt,1)
+                else:
+                    rem=None if left is None else left-dealt
+                    (removed,damage,win_at),_=search(ours[:i]+ours[i+1:],theirs[:j]+theirs[j+1:],rem)
+                    candidate=(removed+1,damage+dealt,win_at+1 if win_at else 0)
+                if rank(candidate)>rank(best):
+                    best,move=candidate,(ally,enemy[1])
+        return best,move
+
+    (removed,damage,_),move=search(allies,enemies,life)
+    return (removed,damage),move
+
+
+def named_response_order(prompt):
+    # Recognise an explicitly named threat, never a hidden card or a player name.
+    prompt=compact(prompt).casefold()
+    multi=('嵌合狂暴龙','嵌合狂暴龍','嵌合暴走龙','嵌合暴走龍',
+           '电子双生龙','電子雙生龍','电子双头龙','電子雙頭龍',
+           'chimeratechrampagedragon','cybertwindragon')
+    if any(name in prompt for name in multi):
+        return ('trap','gardna')  # one negated attack doesn't remove the threat
+    return ('gardna','trap')
+
+
+def setup_backrow(hand,tried,trap_set,*,opening,slots_left=2,save_book=False):
+    """Return set candidates in order, budgeting a card for a live Raigeki Break."""
+    counts={name:hand.count(name) for name in set(hand)}
+    total=len(hand)
+    reserve=min(2,int(trap_set))
+    order=[]
+    if 'trap' not in tried and not trap_set and counts.get('trap',0) and total>=2:
+        # If the only cost is a one-card response or our sole starter, keep it.
+        other=[name for name in hand]
+        other.remove('trap')
+        expendable=any(name not in ('book','cyclone','fusion','instant','poly') for name in other)
+        mixed=not opening or expendable or (len(other)>1 and len(set(other))<len(other))
+        if mixed and slots_left>0:
+            order.append(('set','trap'))
+            total-=1
+            reserve=1
+            slots_left-=1
+    elif ('trap' not in tried and reserve==1 and counts.get('trap',0)
+          and slots_left>0 and safe_break_costs(hand)>=2):
+        order.append(('set','trap'))
+        total-=1
+        reserve=2
+        slots_left-=1
+    if opening or save_book:
+        for name in (('book','cyclone') if opening else ('book',)):
+            if slots_left>0 and name not in tried and counts.get(name,0) and total>reserve:
+                order.append(('set',name))
+                slots_left-=1
+                total-=1
+    return order
+
+
+def safe_break_costs(hand):
+    # Gardna gains a graveyard use; only spare copies of starters count.
+    protected={'fusion','instant','poly','book','cyclone','mole','trap','neos'}
+    return (sum(1 for name in hand if name in {'gardna','alias'})
+            +sum(max(0, hand.count(name)-1) for name in protected-{'trap','mole'}))
+
+
+def _backrow_backs(frame):
+    """Visible upright card backs in our three spell/trap zones, not menu portraits."""
+    if frame is None:return set()
+    slots=set()
+    for x in (709,813,917):
+        tile=np.asarray(frame.crop((x-29,641,x+29,719)),dtype=np.int16)
+        r,g,b=tile.transpose(2,0,1)
+        dark=tile.max(axis=2)<70
+        if (dark.mean()>.55 and dark[25:54,16:42].mean()>.85
+                and ((r>g+16)&(g>b+6)).mean()>.12):
+            slots.add(x)
+    return slots
+
+
+_MOLE_NAMES=('新空间人大地鼹鼠','新空间人大地鼠','新空間人大地鼴鼠','新空間人大地鼠')
+_BREAK_THREATS=(('嵌合狂暴龙','嵌合狂暴龍','嵌合暴走龙','嵌合暴走龍'),
+                ('电子双生龙','電子雙生龍','电子双头龙','電子雙頭龍'),
+                ('青眼双爆裂龙','青眼雙爆裂龍'))
+
+
+def break_summon_threat(text):
+    text=compact(text)
+    if not text.startswith('对手') or '特殊召唤' not in text or '无效' in text:
+        return ()
+    names=[group for group in _BREAK_THREATS if any(n in text for n in group)]
+    return names[0] if len(names)==1 else ()
+
+
+def mole_defense_prompt(frame,reader,prompt):
+    prompt=compact(prompt)
+    if not ('效果' in prompt and any(x in prompt for x in ('发动','使用'))):
+        return False
+    top=line(frame,reader,(921,101,1067,127),.76)
+    if not ('对手' in top and any(x in top for x in ('战斗','伤害','傷害'))):
+        return False
+    if any(x in prompt for x in ('对手发动','对手的效果','是否无效','无效对手')):
+        return False
+    # A named offer or exact card plus return-both description, never a
+    # generic yes/no prompt under an opponent's optional activation.
+    if any(name in prompt for name in _MOLE_NAMES):return True
+    left=line(frame,reader,(23,550,340,589),.88)
+    return left in _MOLE_NAMES and '手牌' in prompt and any(x in prompt for x in ('两只','双方','这两张'))
+
+
+def visible_connection_retry(frame,reader):
+    if frame.size!=(1626,971) or line(frame,reader,(777,414,854,445),.84)!='错误':
+        return False
+    text=''.join(t for _,t,c in region(frame,reader,(675,456,948,512)) if c>=.85)
+    return ('连接错误' in text and '请在信号强力的环境下重试' in text
+            and line(frame,reader,(781,545,851,581),.84)=='确认')
+
+
+def named_quick_spell(key,title):
+    title=compact(title)
+    if key=='book':return any(name in title for name in ('月之书','月之書'))
+    if key=='cyclone':return '宇宙' not in title and any(name in title for name in ('旋风','旋風','气旋','氣旋'))
+    return False
+
+
+def is_circle(name):
+    name=compact(name).casefold()
+    return any(x in name for x in ('黑之魔导阵','黑之魔導陣','黑魔导阵','黑魔導陣','黑魔术之阵','黑魔術之陣','darkmagicalcircle'))
+
+
+def quick_window(title,attack,end,board,opposing_power,own_power):
+    if '对手' not in title:return None
+    if is_circle(title) and any(x in title for x in ('发动','效果','召唤')):
+        return 'circle'
+    if end and board[1]:return 'backrow'
+    if attack and opposing_power>=2500 and opposing_power>=own_power:
+        return 'dangerous_attack'
+    return None
+
+
+def known_battle_wall(name):
+    name=compact(name).casefold().replace('-','').replace('－','')
+    if name in {'黑羽铠翼鸦','黑羽鎧翼鴉','黑羽铠翼之鸦','黑羽鎧翼之鴉','blackwingarmormaster'}:
+        return 'armor'
+    if name in {'青眼双爆裂龙','青眼雙爆裂龍','青眼双爆裂龍','blueeyestwinburstdragon'}:
+        return 'twin'
+    return None
+
+
+def _dragon_art(frame,x,y,key,*,field=False):
+    """Compare to separately named client details, not a shared ATK value."""
+    from PIL import Image
+    from jaden_features import BLUE_EYES_ART
+    ref=np.frombuffer(BLUE_EYES_ART[key],dtype=np.uint8).reshape(8,8,3)
+    if field:
+        tile=frame.crop((x-25,y+25,x+25,y+75)).transpose(Image.Transpose.ROTATE_180)
+    else:
+        tile=frame.crop((x-25,y-26,x+26,y+25))
+    sample=np.asarray(tile.resize((8,8),Image.Resampling.BOX),dtype=float)
+    mask=np.ones((8,8),dtype=bool)
+    if field:mask[3:,:5]=False  # ATK and level icons after rotation
+    a,b=sample[mask].ravel(),ref[mask].astype(float).ravel()
+    if a.std()<15 or np.abs(a-b).mean()>(36 if key=='alternative' else 18):return False
+    return np.corrcoef(a,b)[0,1]>(.88 if field or key=='alternative' else .79)
+
+
+def _visible_twin(frame,reader):
+    if frame is None or reader is None:return False
+    for x,y in ((714,329),(813,329),(912,329),(714,425),(912,425)):
+        if (_dragon_art(frame,x,y,'twin',field=True)
+                and line(frame,reader,(x-48,y-12,x+48,y+12),.90)=='ATK3000'
+                and line(frame,reader,(x-48,y+7,x+48,y+34),.90)=='2500'
+                and line(frame,reader,(x+19,y+29,x+60,y+56),.90)=='10'):
+            return True
+    return False
+
+
+def _dragon_slot(frame,reader,slot,key):
+    x,y=slot
+    level,width=('10',24) if key=='twin' else ('8',20)
+    return (y==639 and card_side(frame,x,y)=='enemy'
+            and _dragon_art(frame,x,y,key)
+            and line(frame,reader,(x+3,y-56,x+width,y-33),.90)==level)
+
+
+def _settled_twin_detail(frame,reader,turn):
+    # The log and the left sidebar persist after closing this detail. Neither
+    # is an action prompt. Require the matching open panel and no legal menu.
+    if (blue_ratio(frame,(500,540,1140,566))>.50 or blue_ratio(frame,(681,876,944,926))>.61
+            or blue_ratio(frame,(768,687,859,773))>.10):return False
+    name=line(frame,reader,(584,232,772,268),.90)
+    if known_battle_wall(name)!='twin' or line(frame,reader,(25,550,204,589),.90)!=name:return False
+    if (line(frame,reader,(973,61,1050,103),.88)!=f'回合{turn}'
+            or line(frame,reader,(921,101,1067,127),.90)!='你战斗步骤'
+            or line(frame,reader,(747,266,884,306),.90)!='ATK/3000'
+            or line(frame,reader,(894,266,1033,306),.90)!='DEF/2500'
+            or '不会因战斗被破坏' not in line(frame,reader,(586,425,1019,454),.90)
+            or '攻击' in line(frame,reader,(755,732,871,778),.55)):return False
+    return (line(frame,reader,(1256,762,1309,795),.90)=='攻击'
+            and bool(re.fullmatch(r'对手受到了[1-9][0-9]{0,4}LP伤害',
+                                  line(frame,reader,(1216,805,1420,839),.90))))
+
+
 def can_finish(frame,reader):
     if frame is None:return False
     life=opponent_lp(frame,reader)
     if not life:return False
     blockers,backrow=board_load(frame)
-    if blockers+int(backrow)>=3:return False
+    # Canny's lack of edges does not establish a clear path to lethal.
+    from jaden_lane_evidence import empty_at
+    if backrow or not all(empty_at(frame,x,243) for x in (719,813,906)):return False
     own=list(field_stats(frame,reader))
-    if not enough_damage([v for v,_ in own],life,blockers,backrow):return False
-    # Shared extra zones may be occupied by the opponent. Only count
-    # friendly ATK labels below a card and exclude visible enemy extra units.
-    for x in (714,912):
-        if re.search(r'(?:[AR]TK|DEF)\d',line(frame,reader,(x-48,413,x+48,437),.55)):
-            return False
-    return True
+    enemies=list(field_stats(frame,reader,True))
+    # Don't count a shared zone twice or assume an unread main zone is empty.
+    if blockers>sum(y==329 for _,(_,y) in enemies):return False
+    extra=set(x for _,(x,y) in enemies if y==425)
+    occupied={pos for _,pos in enemies}
+    own_shared={x for _,(x,y) in own if y==508}
+    for x,y in ((714,329),(813,329),(912,329),(714,425),(912,425)):
+        if (x,y) in occupied or (y==425 and x in own_shared):continue
+        if not _empty_monster_outline(frame,x,334 if y==329 else 424):return False
+    own=[(p,(x,y)) for p,(x,y) in own if y!=508 or x not in extra]
+    (_,damage),_=attack_plan(own,enemies,life)
+    return damage>=life
 
 
 def attack_arrow(frame,x,y):
@@ -249,13 +757,18 @@ def attack_arrow(frame,x,y):
     return np.count_nonzero((widths>=6)&(widths<=26))>=9
 
 
-def target_slot(frame,reader,power,*,strongest=False,intercept=False):
+def target_slot(frame,reader,power,*,strongest=False,intercept=False,preferred=None,strict=False,defending=False):
     """Match a face-up attacker to its portrait in the legal target list."""
     import cv2
     if not power:return None
-    enemies=sorted(field_stats(frame,reader,True),reverse=strongest)
+    seen=list(field_stats(frame,reader,True))
+    enemies=sorted(enemy_defenders(frame,reader,seen) if defending else seen,reverse=strongest)
     if intercept and len(enemies)>1:
         enemies.sort(key=lambda item:attack_arrow(frame,*item[1]),reverse=True)
+    if preferred is not None:
+        enemies=[unit for unit in enemies if unit[1]==preferred] if strict else sorted(enemies,key=lambda item:item[1]!=preferred)
+    similar_pairs={}
+    allow_pair=not (strongest or intercept or strict or defending) and 1800<=power<=9999
     for strength,(x,y) in enemies:
         if strength>=power:continue
         # Opposing cards are upside down on the mat and upright in the grid.
@@ -272,6 +785,12 @@ def target_slot(frame,reader,power,*,strongest=False,intercept=False):
             box=np.asarray(frame.crop((mid-36,600,mid+36,673)))
             score=max(float(cv2.matchTemplate(box,cv2.resize(tile,(n,n)),cv2.TM_CCOEFF_NORMED).max())
                       for n in (32,36,40,44))
+            if defending:
+                # Enemy defense artwork is sideways on the table.
+                for spin in (1,3):
+                    oriented=np.ascontiguousarray(np.rot90(tile,spin))
+                    score=max(score,max(float(cv2.matchTemplate(box,cv2.resize(oriented,(n,n)),
+                                      cv2.TM_CCOEFF_NORMED).max()) for n in (32,36,40)))
             if reverse.std()>20:
                 rotated=max(float(cv2.matchTemplate(box,cv2.resize(reverse,(n,round(n*.84))),cv2.TM_CCOEFF_NORMED).max()) for n in (36,37,38))
                 if rotated>.70:score=max(score,rotated+.08)
@@ -279,7 +798,23 @@ def target_slot(frame,reader,power,*,strongest=False,intercept=False):
                 score=max(score,float(cv2.matchTemplate(box,probe,cv2.TM_CCOEFF_NORMED).max()))
             slots.append((score,mid))
         score,mid=max(slots)
-        if score>.78 and score-sorted(slots)[-2][0]>.07:return px(mid,639)
+        ordered=sorted(slots,reverse=True)
+        if score>.78 and score-ordered[1][0]>.07:return px(mid,639)
+        # In the mirror, two distinct field monsters and target slots can
+        # genuinely be identical. Keep the strict matcher for all other cases.
+        if (allow_pair and ordered[1][0]>.82 and ordered[2][0]<.62
+                and abs(ordered[0][0]-ordered[1][0])<.07):
+            pair=tuple(sorted((ordered[0][1],ordered[1][1])))
+            similar_pairs.setdefault((strength,pair),set()).add((x,y))
+    if allow_pair:
+        legal=set(legal_enemy_slots(frame))
+        matching_aliases={min((545,652,759,866,973,1080),key=lambda x:abs(x-pos[0]*1626))
+                          for k,pos in card_matches(frame) if k=='alias' and abs(pos[1]*971-639)<=9}
+        valid=[(strength,pair) for (strength,pair),lanes in similar_pairs.items()
+               if len(lanes)==2 and set(pair).issubset(matching_aliases)
+               and all((x,639) in legal for x in pair)]
+        if len(valid)==1:
+            return px(valid[0][1][0],639)
     return None
 
 
@@ -302,23 +837,281 @@ def legal_enemy_slots(frame):
             if card_side(frame,x,y)=='enemy']
 
 
-def support_choice(frame,reader,hand,turn):
+def _horizontal_back(frame,x):
+    # The two red portraits are landscape, with a dark centre and gold swirls.
+    import cv2
+    tile=np.asarray(frame.crop((x-46,611,x+48,673)))
+    r,g,b=tile.astype(np.int16).transpose(2,0,1)
+    dark=tile.max(axis=2)<65
+    if (not .55<dark.mean()<.80 or dark[22:40,29:65].mean()<.90
+            or not .15<((r>g+40)&(g>b+14)).mean()<.30):return None
+    return cv2.GaussianBlur(cv2.cvtColor(tile,cv2.COLOR_RGB2GRAY),(5,5),1.)
+
+
+def _paired_set_targets(frame,reader,attacker,power,turn):
+    import cv2
+    x,y=attacker
+    if (line(frame,reader,(482,538,703,570),.90)!='选择怪兽为攻击对象。'
+            or line(frame,reader,(921,101,1067,127),.90)!='你战斗步骤'
+            or line(frame,reader,(973,61,1050,103),.88)!=f'回合{turn}'
+            or line(frame,reader,(x-49,y-12,x+51,y+14),.85)!=f'ATK{power}'):return False
+    # Bind the attack to the same lane; two allies can have identical ATK.
+    icon=np.asarray(frame.crop((x-42,y-97,x-14,y-71)),dtype=np.int16)
+    r,g,b=icon.transpose(2,0,1)
+    if (icon.min(axis=2)>185).mean()<.12 or ((b-r>35)&(r<90)&(g<115)&(b>55)).mean()<.13:
+        return False
+    if any(field_stats(frame,reader,True)) or any(enemy_defenders(frame,reader,())):return False
+    a,b=(_horizontal_back(frame,mid) for mid in (545,652))
+    if a is None or b is None or cv2.matchTemplate(a,b,cv2.TM_CCOEFF_NORMED)[0,0]<.95:return False
+    # Match the same card backs on the enemy mat, not just two similar
+    # portraits. A third ambiguous lane is not an excuse to pick blindly.
+    probe=cv2.resize(a,(90,54))[5:-5,8:-8]
+    scores=[]
+    for mid in (716,813,910):
+        zone=np.asarray(frame.crop((mid-49,344,mid+49,408)).convert('L'))
+        zone=cv2.GaussianBlur(zone,(5,5),1.)[::-1,::-1]
+        scores.append(cv2.matchTemplate(zone,probe,cv2.TM_CCOEFF_NORMED).max())
+    low,middle,high=sorted(scores)
+    return low<.65 and middle>.88
+
+
+def enemy_backrow_visible(frame):
+    """Positive evidence, not board_load's conservative 'may interfere' flag."""
+    if frame is None or frame.size!=(1626,971):return False
+    for x in (719,813,906):
+        tile=np.asarray(frame.crop((x-26,245,x+26,320)),dtype=np.int16)
+        r,g,b=tile.transpose(2,0,1)
+        dark=tile.max(axis=2)<67
+        gold=(r>g+34)&(g>b+8)
+        if dark.mean()>.55 and dark[22:53,17:36].mean()>.85 and gold.mean()>.12:
+            return True
+        # Opponent cards are upside down: pale printed text at the top,
+        # a coloured frame at the bottom (including a monster used as Equip).
+        edge=gold|((g>r+40)&(b>r+25))|((r>g+50)&(b>g+25))
+        if (edge[-8:].mean()>.52 and (tile[:15].min(axis=2)>155).mean()>.34
+                and np.abs(np.diff(tile[:15].mean(axis=2),axis=0)).mean()>21):
+            return True
+    return False
+
+
+def _selected_enemy(frame,x,y):
+    # A selected red frame gains an orange glow on both rails. The disabled
+    # red frames of neighbouring targets and highlighted blue cards do not.
+    if card_side(frame,x,y)!='enemy':return False
+    for dx in (-37,37):
+        a=np.asarray(frame.crop((x+dx-2,y-24,x+dx+3,y+24)),dtype=np.int16)
+        r,g,b=a.transpose(2,0,1)
+        if ((r>145)&(g>18)&(g<125)&(b<35)).mean(axis=0).max()<.75:return False
+    return True
+
+
+# Preferences do not define legality. These are priorities *after* the client
+# has opened the compulsory Brave Neos grid, never advice to start a spell.
+_BRAVE_MATERIAL_RANK={'instant':{'alias':0,'mole':1,'gardna':2},
+                      'fusion':{'gardna':0,'mole':1,'alias':2}}
+_BRAVE_LEVELS={'neos':'7','alias':'4','mole':'3','gardna':'3'}
+_FUSION_TITLES={
+    'instant':('选择怪兽移回其拥有者的牌组。',751,r'选择怪兽移回其?拥有者的?牌组'),
+    'fusion':('选择卡送去墓地。',642,r'选择卡送去墓地'),
+    'poly':('选择2个怪兽用作融合素材。',716,r'选择2个怪兽用作融合素材'),
+    'extra':('选择一个融合怪兽特殊召唤。',724,r'选择一个融合怪兽特殊召唤'),
+}
+_FUSION_NAMES={'neos':('元素一英雄新宇侠','元素英雄新宇侠'),
+              'gardna':('死灵守卫者',),'mole':('新空间人大地鼹鼠','新空间人大地鼠'),
+              'alias':('元素一英雄次新宇侠','元素英雄次新宇侠'),
+              'brave':('元素一英雄勇猛新宇侠','元素英雄勇猛新宇侠'),
+              'earth':('元素一英雄大地新宇侠','元素英雄大地新宇侠'),
+              'knight':('元素一英雄新宇侠骑士','元素英雄新宇侠骑士')}
+
+
+def _fusion_name(frame,reader,key):
+    # Selected-card headings can pick up the background on the right. An
+    # explicit conflicting name is never overridden by the shorter reading.
+    names=_FUSION_NAMES[key]
+    if line(frame,reader,(25,550,352,588),.90) not in names:return False
+    middle=line(frame,reader,(584,232,980,268),.90)
+    if not middle or (key=='mole' and middle=='新空间人大地鼠中'):
+        end={'neos':802,'gardna':724,'mole':788,'alias':826}.get(key,854)
+        middle=line(frame,reader,(584,232,end,268),.90)
+    return middle in names
+
+
+def _fusion_art(frame,x,y):
+    # The interior of the illustration does not include the changing border,
+    # level badge or zone icon. Compare only this slot, never another copy.
+    return np.asarray(frame.crop((x-23,y-26,x+23,y+14)),dtype=np.int16)
+
+
+def _fusion_prompt(frame,reader,source,*,confirming=False):
+    """Read the prompt, not the ATK numbers behind its translucent right end."""
+    expected,end,cues=_FUSION_TITLES[source]
+    wide=compact(line(frame,reader,(482,538,881,570),.59))
+    if source in ('instant','extra') and line(frame,reader,(482,538,881,570),.90)==expected:
+        return True
+    # On the selected field portrait, the translucent panel can expose only
+    # part of its underlying ATK label. Never use this to begin a choice:
+    # _confirm_fusion_pick must still verify the exact recorded slot and art.
+    if (confirming and source=='fusion'
+            and re.fullmatch(cues+r'。?(?:K|TK|ATK)',wide)):
+        return all(line(frame,reader,(482,538,bound,570),.90)==expected
+                   for bound in (end,724))
+    # Both readings must agree on the action, object and destination. Historic
+    # wide crops include a stray # or TK45 / ATK90 beyond the sentence.
+    if not re.fullmatch(cues+r'(?:[^\w]{0,5}|。A?TK[0-9]{1,5})',wide):return False
+    short=compact(line(frame,reader,(482,538,end,570),.90))
+    return bool(re.fullmatch(cues+r'[^\w]{0,5}',short))
+
+
+def rank_brave_materials(source,materials,offered,*,zone_of=None):
+    """Sort already verified UI slots. Preserve physical copies and ties."""
+    if source not in _BRAVE_MATERIAL_RANK or tuple(materials) not in ((),('neos',)):return []
+    required={'alias','mole','gardna'} if materials else {'neos'}
+    eligible=[slot for slot in offered if slot[0] in required]
+    priority=_BRAVE_MATERIAL_RANK[source]
+    ranked=sorted(eligible,key=lambda slot:priority.get(slot[0],len(priority)))
+    if source=='fusion' and materials and zone_of and ranked and ranked[0][0]=='mole':
+        # Both yield +100 to each Brave. Prefer to keep an actual attacker.
+        # Ignore unoffered stock, and never move a hand Alius ahead of Mole.
+        field=[s for s in ranked if s[0]=='mole' and zone_of(s[1])=='field']
+        deck=[s for s in ranked if s[0]=='alias' and zone_of(s[1])=='deck']
+        if field:
+            other=[s for s in ranked if s[0]=='mole' and s not in field]
+            return other+deck+field+[s for s in ranked if s[0]=='alias' and s not in deck]
+    return ranked
+
+
+_BRAVE_BADGES={
+    'grave':'fffcfffefcfff05ee02ec02ec04480c687068806c806c80ee81e7c3efffefffe',
+    'deck':'000002000f803fe0f8fce01ff00ff807bf0feffffbfefef8ffa0ffc03fc00fc0',
+    'hand':'8e7386338731833183b1c3b3e7d7fd177bc777e76f380cfc1ffc1fce1fff0fff',
+    'field':'f3e73366322632266626e7e7e7e3000000000000e7e3e7e36663642244224623'}
+
+
+def _material_zone(frame,x,y):
+    # Client badges are offset by up to one pixel across the six slots.
+    a=np.asarray(frame.crop((x-39,y+34,x-21,y+52)),dtype=np.int16)
+    r,g,b=a.transpose(2,0,1)
+    light=a.min(axis=2)>153
+    gold=(r>75)&(r>b+35)
+    matches=[]
+    for name,mask in _BRAVE_BADGES.items():
+        t=light if name=='grave' else gold
+        expected=np.unpackbits(np.frombuffer(bytes.fromhex(mask),np.uint8)).reshape(16,16)
+        if min(np.count_nonzero(t[i:i+16,j:j+16]!=expected)
+               for i in range(3) for j in range(3))<=42:matches.append(name)
+    return matches[0] if len(matches)==1 else None
+
+
+def _grave_badge(frame):
+    # Core of the first slot's GY icon from an independently identified
+    # Neos. A white block, a hand, or an Extra/Deck badge is not equivalent.
+    bits=np.asarray(frame.crop((507,673,523,689))).min(axis=2)>153
+    expected=bytes.fromhex(_BRAVE_BADGES['grave'])
+    return np.count_nonzero(bits.ravel()!=np.unpackbits(np.frombuffer(expected,np.uint8)))<=8
+
+
+def _selected_own_slot(frame,cx,cy):
+    for x in (cx-37,cx+37):
+        a=np.asarray(frame.crop((x-2,cy-23,x+3,cy+25)),dtype=np.int16)
+        r,g,b=a.transpose(2,0,1)
+        if ((g>100)&(r>72)&(g>r+10)&(b>65)&(b<165)).mean(axis=0).max()<.85:return False
+    return True
+
+
+def _selected_own_first(frame):
+    return _selected_own_slot(frame,545,638)
+
+
+def _only_own_set_card(frame,reader,turn,enabled):
+    """Recovery only: prove a single own set card on this live destruction menu."""
+    if frame is None or frame.size!=(1626,971) or turn is None:return None
+    # An unread control is not evidence of a forced choice. Require an empty
+    # return-button area and no other populated or obscured option in the grid.
+    if np.asarray(frame.crop((482,903,542,945))).max()>105:return None
+    for y in (639,757):
+        for x in (545,652,759,866,973,1080):
+            if (x,y)==(545,639):continue
+            if np.asarray(frame.crop((x-37,y-50,x+38,y+50))).max()>90:return None
+    if card_side(frame,545,639)=='enemy':return None
+    badge=np.asarray(frame.crop((498,667,531,698)),dtype=np.int16)
+    r,g,b=badge.transpose(2,0,1)
+    if ((b>150)&(g>115)&(r<125)&(b>r+60)).sum()<110:return None
+    if not enabled:
+        if card_side(frame,545,639)!='own':return None
+    else:
+        # The yellow selection glow masks the normal blue outline. Require
+        # the cyan owner badge above AND both highlighted blue rails below.
+        if not _selected_own_first(frame):return None
+    cards=card_matches(frame)
+    if len(cards)!=1:return None
+    key,(u,v)=cards[0]
+    expected={'trap':'雷破','book':'月之书','cyclone':'气旋'}.get(key)
+    if not expected or abs(u*1626-545)>3 or abs(v*971-639)>3:return None
+    if (line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+            or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+            or line(frame,reader,(482,538,642,570),.90)!='选择卡并将其破坏。'
+            or line(frame,reader,(1244,715,1357,742),.90)!=f'放置[{expected}]'
+            or line(frame,reader,(1243,811,1390,844),.90)!='发动[气旋]'):
+        return None
+    if enabled and (line(frame,reader,(584,232,728,268),.90)!=expected
+                    or line(frame,reader,(25,550,204,589),.90)!=expected
+                    or line(frame,reader,(745,882,883,927),.90)!='确认'):
+        return None
+    return key
+
+
+def support_choice(frame,reader,hand,turn,*,spent=()):
     if turn==1:return None
-    if 'cyclone' in hand and board_load(frame)[1]:return 'cyclone'
+    if 'cyclone' in hand and enemy_backrow_visible(frame):return 'cyclone'
     if 'book' in hand:
+        # Only a single known blocker: never borrow another monster's low DEF
+        # while the targeting menu actually selects the strongest attacker.
         enemies=list(field_stats(frame,reader,True))
-        if enemies and min(enemies)[0]>=max((v for v,_ in field_stats(frame,reader)),default=0):
+        if len(enemies)!=1:return None
+        attack,(x,y)=enemies[0]
+        own=max((v for v,pos in field_stats(frame,reader) if pos not in spent
+                 and not (y==425 and pos==(x,508))),default=0)
+        if not own or own>attack or reader is None:return None
+        if board_load(frame)[0]>int(y==329) or any(enemy_defenders(frame,reader,enemies)):return None
+        # An attacker shows bare, right-aligned DEF immediately below ATK.
+        defense=line(frame,reader,(x-14,y+9,x+48,y+31),.85)
+        if re.fullmatch(r'[0-9]{1,5}',defense) and own>int(defense):
             return 'book'
     return None
 
 
+def verified_large_wall(enemies, own=()):
+    """A unique face-up wall we cannot win against by current ATK."""
+    values=sorted(enemies,reverse=True)
+    if not values:return None
+    own_atk=max((power for power,_ in own),default=0)
+    power,lane=values[0]
+    if power<3400 or power<=own_atk:
+        return None
+    if len(values)>1 and (values[1][0]==power or values[1][0]>=max(3400,own_atk)):
+        return None
+    return power,lane
+
+
 def defensive_attackers(frame,reader):
-    # A horizontal monster has bare attack digits above a DEF label.
+    # Our horizontal (including face-down) monsters show bare ATK and DEF.
     for x,y in ((714,508),(912,508),(714,607),(813,607),(912,607)):
         value=line(frame,reader,(x-48,y-12,x+48,y+12),.71).replace('S','5')
         if not re.fullmatch(r'[1-9]\d{3,4}',value) or int(value)<1800:continue
-        defense=line(frame,reader,(x-48,y+8,x+48,y+32),.63)
-        if re.fullmatch(r'DEF[0-9S]+',defense):yield int(value),(x,y)
+        defense=line(frame,reader,(x-48,y+9,x+48,y+31),.63).replace('S','5')
+        if not re.fullmatch(r'DEF-?[0-9O]+',defense):
+            defense=line(frame,reader,(x-48,y+13,x+48,y+33),.65).replace('S','5')
+        if re.fullmatch(r'DEF-?[0-9O]+',defense):yield int(value),(x,y)
+
+
+def improves_battle(unit,own,enemies,defenders,unread):
+    """Only turn a set monster up when the visible fight gains something."""
+    power,_=unit
+    if not enemies and not defenders:return not unread
+    old,_=attack_plan(own,enemies)
+    new,_=attack_plan([*own,unit],enemies)
+    if new>old:return True
+    return any(p<power for p,_ in defenders) and not any(p>power for p,_ in enemies)
 
 
 def large_card(frame):
@@ -335,10 +1128,76 @@ def turn_dialogue(frame):
     return (np.asarray(frame.crop((966,655,1102,730)).convert('L'))>220).mean()>.62
 
 
+def _picker_ready(frame):
+    """The footer is a control, not part of the translucent title artwork."""
+    if blue_ratio(frame,(681,876,944,926))>.80:return True
+    a=np.asarray(frame.crop((692,883,931,919)),dtype=np.int16)
+    gray=(np.ptp(a,axis=2)<12)&(a[:,:,1]>25)&(a[:,:,1]<135)
+    return False if gray.mean()>.75 else None
+
+
+def _picker_marked(frame,x,y,side):
+    # Ordinary grid cards retain a tinted owner border when selected, unlike
+    # the solid gold glow on a fusion pick. DEF portraits are horizontal.
+    if card_side(frame,x,y)!=side:return False
+    for radius in (37,53):
+        for dx in (-radius,radius):
+            a=np.asarray(frame.crop((x+dx-2,y-23,x+dx+3,y+23)),dtype=np.int16)
+            red,green,blue=a.transpose(2,0,1)
+            mask=((red>145)&(green>18)&(green<125)&(blue<35) if side=='enemy'
+                  else (red>30)&(green>72)&(green>red+14)&(blue>97)&(blue<169)&(blue>green+35))
+            if mask.mean(axis=0).max()<.85:break
+        else:return True
+    return False
+
+
+def _picker_slot(point):
+    u,v=point[0]*1626,point[1]*971
+    x=545+107*round((u-545)/107)
+    y=639 if v<698 else 757
+    if 545<=x<=1080 and abs(u-x)<=3 and abs(v-y)<=3:return x,y
+
+
+def _picker_identity(frame,reader,key):
+    if key in _FUSION_NAMES:return _fusion_name(frame,reader,key)
+    names={'trap':('雷破',),'book':('月之书','月之書'),'cyclone':('气旋','旋风'),
+           'instant':('奇迹接触',),'fusion':('新宇结合',),'poly':('奇迹结合','奇迹融合')}
+    return (key in names and line(frame,reader,(25,550,152,588),.90) in names[key]
+            and line(frame,reader,(584,232,728,268),.90) in names[key])
+
+
+def _picker_heading(frame,reader):
+    """Ordinary grid: exact verb and object in a compact, independent crop."""
+    wide=line(frame,reader,(482,538,881,570),.59)
+    for label,end,kind in (
+            ('选择怪兽为攻击对象。',685,'attack'),('请选择要发动的任意效果。',734,'optional'),
+            ('选择卡从你的牌组加入手卡。',751,'search'),('选择卡并将其破坏。',642,'destroy'),
+            ('选择卡移回手卡。',642,'earth'),('选择1张手卡丢弃。',660,'discard'),
+            ('选择要丢弃的手卡。',666,'discard'),('选择怪兽变为里侧守备表示。',757,'book')):
+        if wide and not wide.startswith(label[:4]):continue
+        if line(frame,reader,(482,538,end,570),.90)!=label:continue
+        if re.fullmatch(re.escape(label[:-1])+r'(?:[。#@?]{0,4}|##人|。月?TK[0-9扫]{1,5})',wide):
+            return kind,label
+        # The right edge of the Earth menu overlapped another name. The
+        # selected Break menu misread a single verb; corroborate both crops.
+        if (not wide or (kind=='destroy' and wide=='选择卡并得其破坏。')):
+            if line(frame,reader,(482,538,end+22,570),.90)==label:return kind,label
+    return None
+
+
 class Jaden:
     """Prioritise mandatory choices over hand actions, including after a restart."""
-    def __init__(self,profile):
+    def __init__(self,profile,*,production_routes=False):
         self.p=profile
+        default='1' if production_routes else '0'
+        self.goal_live=os.environ.get('JADEN_FUSION_GOAL_LIVE',default)=='1'
+        self.routes=None
+        if self.goal_live and os.environ.get('JADEN_FUSION_ROUTES',default)=='1':
+            from jaden_routes import Routes
+            self.routes=Routes(default_enabled=production_routes)
+        self.goal_sample=None
+        self.goal_preserved=False
+        self.panel_pick=None
         self.effect=None
         self.chain_choice=None
         self.discard=False
@@ -350,20 +1209,71 @@ class Jaden:
         self.materials=[]
         self.fusion_type=None
         self.fusion_turn=None
+        self.extra_cover_waits=0
+        self.warm_fusion=False
+        self.twin_bounce=False
+        self.alt_retry=None
         self.contact=False
+        self.brave_proof=None
+        self.fusion_pick=None
+        self.resume_grid=()
         self.waiting=False
+        self.search_retry=None
+        self.fusion_source=None
+        self.chain_context=None
+        self.chain_target=None
+        self.observed_turn=None
+        self.disruption_context=None
+        self.disruption_tried=set()
+        self.cyclone_ready=False
+        self.cyclone_target=None
+        self.set_turn={}
+        self.trap_set=False
+        self.trap_count=0
+        self.traps_this_turn=0
+        self.pending_trap_hand_count=None
+        self.selected_trap=None
+        self.interrupt_aliases=()
+        self.verified_discard_budget=0
+
+    def observe_deck(self,frame):
+        """Call on the same approved lobby image, once per new duel."""
+        return bool(self.routes and self.routes.observe_deck(frame))
 
     def begin(self,turn):
+        if self.routes:self.routes.begin()
         self.turn=turn
+        self.panel_pick=None
+        self.goal_sample=None
+        self.goal_preserved=False
+        self.observed_turn=turn
         self.contact=False
+        self.brave_proof=None
+        self.fusion_pick=None
+        self.resume_grid=()
+        self.twin_bounce=False
+        self.alt_retry=None
+        self.extra_cover_waits=0
+        self.warm_fusion=False
         self.draw_clicks={}
+        self.cyclone_ready=False
+        self.cyclone_target=None
         self.last_animation=None
         self.state='scan'
         self.tried.clear()
+        self.hand_point=None
+        self.rejected_hand={}
+        self.traps_this_turn=0
+        self.pending_trap_hand_count=None
+        self.selected_trap=None
         self.attacked.clear()
         self.menu_attempts={}
         self.pending_attacker=None
+        self.shared_attack_memory={}
         self.auto_target=False
+        self.closed_wall_detail=False
+        self.planned_defender=None
+        self.planned_defense=False
         self.summoned=False
         self.attack_power=0
         self.bounce=False
@@ -375,138 +1285,1041 @@ class Jaden:
         self.target=None
         self.action_time=0
         self.waiting=False
+        self.search_retry=None
+
+    def _check_brave_search(self,frame,reader):
+        # The first click may land while cards are sliding in. Correct only
+        # our own selection on the settled battle-search confirmation panel.
+        pending=self.search_retry is not None
+        if (line(frame,reader,(482,538,751,570),.90)!='选择卡从你的牌组加入手卡。'
+                or line(frame,reader,(921,101,1067,127),.90)!='你战斗步骤'):
+            return None if pending else False
+        selected=line(frame,reader,(584,232,728,268),.90)
+        if not pending and selected!='奇迹接触':return False
+        if selected not in ('奇迹接触','新宇结合') or line(frame,reader,(25,550,144,589),.90)!=selected:
+            return None if pending else False
+        slots={}
+        for name,pos in card_matches(frame):
+            if name not in ('instant','fusion'):continue
+            x,y=round(pos[0]*1626),round(pos[1]*971)
+            mid=545+107*round((x-545)/107)
+            if 545<=mid<=1080 and abs(mid-x)<=3 and abs(y-639)<=3:
+                slots[mid]=name,pos
+        has_contact=any(name=='instant' for name,_ in slots.values())
+        if pending:
+            # The selected slot loses its blue border. Verify its artwork and
+            # both title copies; an unchanged selection is safer than a loop.
+            if selected=='新宇结合':
+                return False if slots.get(self.search_retry,(None,))[0]=='fusion' else None
+            if time.monotonic()-self.action_time<1.5 or not has_contact:return None
+            return False
+        if not has_contact:return False
+        for mid,(name,pos) in slots.items():
+            if name=='fusion' and card_side(frame,mid,639)=='own':
+                self.search_retry=mid
+                self.action_time=time.monotonic()
+                return pos,'改选检索 · 新宇结合'
+        return False
+
+    def _settle_break(self,frame,hand):
+        # Called only on our action screen. The hand fan may expose a previously
+        # hidden card, so compare copies of Break, not the total number of matches.
+        count=sum(name=='trap' for name,_ in hand)
+        confirmed=False
+        if hand and count==self.pending_trap_hand_count-1:
+            new=_backrow_backs(frame)-self.trap_before
+            x=self.trap_zone
+            confirmed=(len(new)==1 if x is None else x in new)
+            if x==813 and frame is not None and x not in self.trap_before and not confirmed:
+                # The manually selected centre flashes bottom-up before the back
+                # appears. Side lanes can instead be white from a speech bubble.
+                tile=np.asarray(frame.crop((x-29,641,x+29,719)))
+                bright=tile.min(axis=2)>220
+                confirmed=bright.mean()>.50 and bright[-18:].mean()>.93
+        if confirmed:
+            self.trap_count=min(2,self.trap_count+1)
+            self.trap_set=True
+            self.traps_this_turn+=1
+            self.set_turn['trap']=self.turn
+            self.tried.discard('trap')
+            logging.info('雷破盖放已核实 · 本回合第 %d 张',self.traps_this_turn)
+        elif self.trap_checks<2:
+            self.trap_checks+=1
+            return False
+        else:
+            # Keep a cancelled attempt blocked, without reserving a discard.
+            logging.info('雷破盖放未核实 · 不记账，不重复尝试')
+        self.pending_trap_hand_count=None
+        return True
+
+    def _cancel_panel(self,label,point=None):
+        # Retain proof while waiting for the next frame, never after the
+        # controller commits to leave the window or begins a new turn.
+        self.panel_pick=None
+        return (point or px(515,927)),label
+
+    def _cyclone_choice(self,frame,reader,title):
+        # Only Cyclone's own destruction prompt restricts the grid to spells
+        # and traps. Never treat an arbitrary highlighted footer as permission.
+        if not title.startswith(('选择卡并将其破坏','选择要破坏的卡','选择要破坏的魔法')):return None
+        slots=legal_enemy_slots(frame)
+        enabled=blue_ratio(frame,(681,876,944,926))>.61
+        circle=self.disruption_context=='circle'
+        if not slots:
+            cancel=line(frame,reader,(482,903,542,945),.90)
+            if cancel=='取消':
+                self.effect=self.cyclone_target=self.disruption_context=None
+                return self._cancel_panel('取消未核实的气旋目标')
+            if (cancel or self.effect!='cyclone' or self.cyclone_target is not None or circle
+                    or self.turn!=self.observed_turn or self.discard):return None
+            own=_only_own_set_card(frame,reader,self.turn,enabled)
+            if not own:return None
+            if not enabled:
+                if (545,639) in self.disruption_tried:return None
+                self.disruption_tried.add((545,639))
+                return px(545,639),'气旋已发动无可取消 · 选择唯一己方盖牌'
+            self.effect=self.disruption_context=None
+            self.state='scan'
+            if own=='trap':
+                self.trap_count=max(0,self.trap_count-1)
+                self.trap_set=bool(self.trap_count)
+            return px(811,901),'气旋已发动无可取消 · 确认唯一己方盖牌'
+        if enabled and self.cyclone_target is None:
+            # If the client has preselected our card but also offers an enemy,
+            # only move the highlight. Never confirm an untracked enemy pick.
+            if any(_selected_enemy(frame,*s) for s in slots):return None
+        elif enabled:
+            slot,portrait=self.cyclone_target
+            if slot not in slots or not _selected_enemy(frame,*slot):return None
+            x,y=slot
+            current=np.asarray(frame.crop((x-19,y-19,x+19,y+19)),dtype=np.int16)
+            if np.abs(current-portrait).mean()>10:return None
+            if not circle or is_circle(line(frame,reader,(584,232,980,268),.74)):
+                self.effect=self.cyclone_target=self.disruption_context=None
+                self.state='scan'
+                return px(811,901),'确认干扰目标'
+            if time.monotonic()-self.action_time<.45:return None
+        elif self.cyclone_target is not None:
+            return None
+        remaining=[slot for slot in slots if slot not in self.disruption_tried]
+        if remaining:
+            x,y=slot=remaining[0]
+            self.cyclone_target=(slot,np.asarray(frame.crop((x-19,y-19,x+19,y+19)),dtype=np.int16))
+            self.disruption_tried.add(slot)
+            self.action_time=time.monotonic()
+            return px(x,y),'查找黑魔导阵' if circle else '选择对手卡片'
+        if line(frame,reader,(482,903,542,945),.90)=='取消':
+            self.effect=self.cyclone_target=self.disruption_context=None
+            return self._cancel_panel('取消未核实的气旋目标')
+        return None
+
+    def _retarget_twin(self,frame,reader):
+        if (self.state not in ('battle','attack_target') or self.observed_turn!=self.turn
+                or self.pending_attacker not in self.attacked or self.attack_power<=3000
+                or self.planned_defense or self.bounce):return None
+        slots=legal_enemy_slots(frame)
+        if len(slots)!=2:return None
+        selected=[s for s in slots if _selected_enemy(frame,*s)]
+        if len(selected)!=1 or not _dragon_slot(frame,reader,selected[0],'twin'):return None
+        other=next(s for s in slots if s!=selected[0])
+        if (not _dragon_slot(frame,reader,other,'alternative')
+                or known_battle_wall(line(frame,reader,(25,550,204,589),.90))!='twin'
+                or '不会因战斗被破坏' not in line(frame,reader,(586,425,1019,454),.90)):
+            return None
+        # This only selects the candidate. The next frame must independently
+        # show its current name, attack and highlighted enemy portrait.
+        self.alt_retry=other
+        self.action_time=time.monotonic()
+        return px(*other),'改选攻击对象 · 核实青眼亚白龙'
+
+    def _brave_contact_page(self,frame,reader):
+        return (self.contact and self.fusion_source=='instant' and self.fusion_type=='brave'
+                and self.turn and self.observed_turn==self.turn and self.state=='scan'
+                and not self.effect and not self.chain_choice and frame is not None
+                and frame.size==(1626,971) and not phase_visible(frame) and not large_card(frame)
+                and line(frame,reader,(973,61,1050,103),.90)==f'回合{self.turn}'
+                and line(frame,reader,(921,101,1067,127),.90)=='你行动步骤'
+                and line(frame,reader,(1243,811,1360,837),.90)=='发动[奇迹接触]'
+                and _fusion_prompt(frame,reader,'instant')
+                and line(frame,reader,(745,882,883,927),.90)=='确认')
+
+    def _brave_fusion_page(self,frame,reader):
+        # A sixth selectable portrait can cover the phase-button ROI, so
+        # verify the written step, not the underlying phase-button colour.
+        return (self.fusion_source=='fusion' and self.fusion_type=='brave' and not self.contact
+                and self.turn and self.turn==self.fusion_turn==self.observed_turn
+                and self.state=='scan' and not self.effect and not self.chain_choice
+                and frame is not None and frame.size==(1626,971) and not large_card(frame)
+                and line(frame,reader,(973,61,1050,103),.90)==f'回合{self.turn}'
+                and line(frame,reader,(921,101,1067,127),.90)=='你行动步骤'
+                and _fusion_prompt(frame,reader,'fusion',
+                                   confirming=self.waiting and self.fusion_pick is not None)
+                and line(frame,reader,(745,882,883,927),.90)=='确认'
+                and any(line(frame,reader,rect,.90)=='发动[新宇结合]'
+                        for rect in ((1243,811,1360,837),(1243,596,1360,622))))
+
+    def _verified_brave_slots(self,frame,reader,title,cards):
+        contact=self.fusion_source=='instant'
+        prompt='选择怪兽移回其拥有者的牌组' if contact else '选择卡送去墓地'
+        if (title.rstrip('。')!=prompt or self.contact!=contact or self.waiting
+                or self.state!='scan' or self.effect or self.chain_choice
+                or not self.turn or self.turn!=self.observed_turn
+                or (not contact and self.fusion_turn!=self.turn)
+                or frame is None or frame.size!=(1626,971) or large_card(frame)
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(973,61,1050,103),.80)!=f'回合{self.turn}'):return []
+        previous='neos' if self.materials else 'brave'
+        if line(frame,reader,(25,550,352,588),.90) not in _FUSION_NAMES[previous]:return []
+        a=np.asarray(frame.crop((692,883,931,919)),dtype=np.int16)
+        if ((np.ptp(a,axis=2)<12)&(a[:,:,1]>25)&(a[:,:,1]<135)).mean()<.75:return []
+        allowed={'hand','field','grave' if contact else 'deck'}
+        verified=[]
+        for key,pos in cards:
+            if key not in _BRAVE_LEVELS or (key=='neos')==bool(self.materials):continue
+            u,v=pos[0]*1626,pos[1]*971
+            x=545+107*round((u-545)/107)
+            y=638 if v<698 else 757
+            if (545<=x<=1080 and abs(u-x)<=3 and abs(v-y)<=3
+                    and card_side(frame,x,y)=='own' and _material_zone(frame,x,y) in allowed
+                    and line(frame,reader,(x+3,y-55,x+20,y-32),.90)==_BRAVE_LEVELS[key]):
+                verified.append((key,pos))
+        return verified
+
+    def _remember_fusion_pick(self,frame,reader,name,pos,extra):
+        source=self.fusion_source
+        x=545+107*round((pos[0]*1626-545)/107)
+        y=638 if pos[1]*971<698 else 757
+        if (source not in ('fusion','instant','poly') or self.contact!=(source=='instant')
+                or not 545<=x<=1080 or abs(pos[0]*1626-x)>3 or abs(pos[1]*971-y)>3
+                or card_side(frame,x,y)!='own'):return False
+        zone=_material_zone(frame,x,y)
+        if not extra:
+            # Extra-deck labels are not material-zone evidence. Conversely
+            # every material must have a legal zone for this specific spell.
+            zones={'poly':('grave','field'),'instant':('grave','hand','field'),
+                   'fusion':('deck','hand','field')}
+            if (self.materials not in ([],['neos']) or (name=='neos')==bool(self.materials)
+                    or zone not in zones[source] or name not in _BRAVE_LEVELS
+                    or line(frame,reader,(x+3,y-55,x+20,y-32),.90)!=_BRAVE_LEVELS[name]):return False
+        self.fusion_pick=(self.turn,source,name,x,y,zone,_fusion_art(frame,x,y),name if extra else self.fusion_type)
+        return True
+
+    def _confirm_fusion_pick(self,frame,reader):
+        turn,source,key,x,y,zone,art,target=self.fusion_pick
+        extra=target==key
+        contact=source=='instant'
+        if (not self.waiting or self.fusion_type!=target or self.fusion_source!=source
+                or self.materials!=([] if extra else ['neos'] if key=='neos' else ['neos',key])
+                or self.contact!=contact or self.state!='scan' or self.effect or self.chain_choice
+                or not turn or turn!=self.turn or turn!=self.observed_turn
+                or (source=='fusion' and self.fusion_turn!=turn)
+                or frame is None or frame.size!=(1626,971) or large_card(frame)
+                or blue_ratio(frame,(681,876,944,926))<=.61
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(973,61,1050,103),.80)!=f'回合{turn}'
+                or not _fusion_prompt(frame,reader,'extra' if extra else source,confirming=not extra)
+                or (line(frame,reader,(745,882,883,927),.58)!='确认'
+                    and line(frame,reader,(758,884,868,925),.55)!='确认')):return None
+        selected=[(cx,cy) for cy in (638,757) for cx in (545,652,759,866,973,1080)
+                  if _selected_own_slot(frame,cx,cy)]
+        if (selected!=[(x,y)] or card_side(frame,x,y)=='enemy'
+                or _material_zone(frame,x,y)!=zone
+                or np.abs(_fusion_art(frame,x,y)-art).mean()>4
+                or not _fusion_name(frame,reader,key)):return None
+        if self.resume_grid:
+            # Two different duels can have a deck Neos in the same first
+            # slot. A handoff receipt must still be the SAME material grid.
+            if self._early_fusion_window(frame,reader) is not True:return None
+            for a,b,origin,image in self.resume_grid:
+                if _material_zone(frame,a,b)!=origin:return None
+                if origin is None:
+                    if card_side(frame,a,b) is not None:return None
+                elif ((a,b)!=(x,y) and card_side(frame,a,b)!='own'
+                      or np.abs(_fusion_art(frame,a,b)-image).mean()>4):return None
+        # The selected hand copy's star outline sometimes moves up a pixel.
+        level=line(frame,reader,(x+3,y-55,x+20,y-32),.90)
+        if not level and zone=='hand':
+            level=line(frame,reader,(x+3,y-56,x+20,y-33),.90)
+        if level!=('7' if extra else _BRAVE_LEVELS[key]):return None
+        strict=target=='brave' and source in _BRAVE_MATERIAL_RANK
+        if strict and key==('gardna' if contact else 'alias'):
+            if source=='fusion' and self.brave_proof==('spare-field-mole',turn,source):
+                # The alternative was verified before the click. The selected
+                # Alius must still be that exact deck copy, not hand or field.
+                if zone!='deck' or not self._brave_fusion_page(frame,reader):return None
+            elif not self._last_brave_material(frame,reader,card_matches(frame),True):return None
+        self.brave_proof=None
+        if strict and key=='neos' and (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader):
+            self.brave_proof=('neos',turn,source)
+        if self.routes:self.routes.receipt(self.fusion_pick)
+        self.fusion_pick=None
+        self.resume_grid=()
+        self.waiting=False
+        if extra:self.extra_cover_waits=0
+        if len(self.materials)==2:self.warm_fusion=False
+        return px(811,901),'确认选择'
+
+    def _last_brave_material(self,frame,reader,cards,enabled):
+        contact=self.fusion_source=='instant'
+        key='gardna' if contact else 'alias'
+        if (self.brave_proof!=(key if enabled else 'neos',self.turn,self.fusion_source)
+                or self.waiting!=enabled or self.materials!=(['neos',key] if enabled else ['neos'])
+                or not (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader)):
+            return False
+        if contact:
+            # A dim background portrait can match between cells (x=961
+            # instead of 973). Both its footprint and the entire unused
+            # grid below must be empty. An aligned unknown never qualifies.
+            def dark_miss(pos):
+                x,y=round(pos[0]*1626),round(pos[1]*971)
+                cx=545+107*round((x-545)/107)
+                return (545<=cx<=1080 and 3<abs(x-cx)<=15 and min(abs(y-639),abs(y-757))<=3
+                        and np.asarray(frame.crop((x-37,y-50,x+38,y+50))).max()<=90)
+            cards=[(name,pos) for name,pos in cards if not dark_miss(pos)]
+        if not cards or len(cards)>(2 if contact else 3):return False
+        for i,(name,(u,v)) in enumerate(cards):
+            x=545+107*i
+            if (name!=key or abs(u*1626-x)>3 or abs(v*971-638)>3
+                    or line(frame,reader,(x+3,583,x+20,606),.90)!=_BRAVE_LEVELS[key]
+                    or ((not enabled or i) and card_side(frame,x,638)!='own')):return False
+            if contact:
+                zone=_material_zone(frame,x,638)
+                if zone=='grave':
+                    if not _grave_badge(frame):return False
+                elif zone!='hand' or len(cards)!=1:return False
+            elif _material_zone(frame,x,638) not in ('deck','hand','field'):return False
+        # Do not demote an unreadable or obscured alternative to "no choice".
+        for cy in (639,757):
+            for cx in (545,652,759,866,973,1080):
+                if cy==639 and cx<545+107*len(cards):continue
+                if np.asarray(frame.crop((cx-37,cy-50,cx+38,cy+50))).max()>90:return False
+        if enabled:
+            return (_selected_own_first(frame) and blue_ratio(frame,(681,876,944,926))>.80
+                    and _fusion_name(frame,reader,key))
+        a=np.asarray(frame.crop((692,883,931,919)),dtype=np.int16)
+        gray=(np.ptp(a,axis=2)<12)&(a[:,:,1]>25)&(a[:,:,1]<135)
+        return (gray.mean()>.80 and card_side(frame,545,638)=='own'
+                and line(frame,reader,(25,550,352,588),.90)=='元素一英雄新宇侠')
+
+    def _early_fusion_window(self,frame,reader):
+        # The translucent title loses blue over orange brick. Its two opaque
+        # rules survive, but not through the inactivity countdown. Restrict
+        # this to the first own turn (T1 or T2), not generic popups.
+        if (self.turn not in (1,2) or self.observed_turn!=self.turn or self.fusion_turn!=self.turn
+                or self.fusion_source!='fusion' or self.state!='scan'
+                or self.effect or self.chain_choice or self.contact or self.discard or self.search_retry is not None
+                or frame is None or frame.size!=(1626,971)):
+            return False
+        from duel_layout_evidence import opaque_picker_rails
+        if not opaque_picker_rails(frame):return False
+        if (large_card(frame)
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{self.turn}'
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(745,882,883,927),.80)!='确认'):
+            return None
+        # Early in T1 the current log has not reached the bottom of its
+        # column yet. A contradictory bottom entry must never be overridden.
+        log=line(frame,reader,(1243,811,1360,837),.90)
+        if not log and self.turn==1:log=line(frame,reader,(1243,596,1360,622),.90)
+        if log!='发动[新宇结合]':return None
+        if phase_visible(frame):
+            # 182247/01-006..007: the blue-white sixth portrait covers the
+            # phase icon. Require a verified fourth-level deck Alius there;
+            # this is not an exception for a bare board or an orphaned pick.
+            if (self.fusion_type!='brave' or not _fusion_prompt(frame,reader,'fusion')
+                    or card_side(frame,1080,638)!='own' or _material_zone(frame,1080,638)!='deck'
+                    or line(frame,reader,(1083,583,1100,606),.90)!='4'
+                    or not any(name=='alias' and _picker_slot(pos)==(1080,639)
+                               for name,pos in card_matches(frame))):return None
+        return True
+
+    def _resume_brave_first(self,frame,reader):
+        """A different input already chose Brave. Never adopt a highlighted
+        card or infer a previous material; only bind a NEW pick on a grey grid.
+        """
+        if (self._early_fusion_window(frame,reader) is not True
+                or self.waiting or self.fusion_pick or self.materials or self.fusion_type
+                or self.brave_proof or (self.routes and self.routes.active)
+                or not _fusion_prompt(frame,reader,'fusion')
+                or line(frame,reader,(58,587,91,625),.90)!='7'
+                or line(frame,reader,(25,550,352,588),.90) not in _FUSION_NAMES['brave']):
+            return None
+        from jaden_route_vision import _match
+        if not _match(frame,245,255,102,101,'e6a6664d39db4985c0aea48c7792cb00',8):return None
+        cards=card_matches(frame)
+        verified=self._verified_brave_slots(frame,reader,_FUSION_TITLES['fusion'][0],cards)
+        if not verified:return None
+        # Verify every occupied blue slot, not off-grid labels showing through
+        # the panel. Demand both original Neos and a recognized low-level card.
+        partner=False
+        original=None
+        grid=[]
+        for y in (638,757):
+            for x in (545,652,759,866,973,1080):
+                side=card_side(frame,x,y)
+                if side=='enemy' or _selected_own_slot(frame,x,y):return None
+                zone=_material_zone(frame,x,y)
+                grid.append((x,y,zone,_fusion_art(frame,x,y) if zone else None))
+                if not side and zone is None:continue
+                if side!='own' or zone not in ('deck','hand','field'):return None
+                found=[(k,p) for k,p in cards if abs(p[0]*1626-x)<=3 and abs(p[1]*971-y)<=3]
+                if len(found)!=1:return None
+                key,pos=found[0]
+                if key not in _BRAVE_LEVELS or line(frame,reader,(x+3,y-55,x+20,y-32),.90)!=_BRAVE_LEVELS[key]:
+                    return None
+                if key!='neos':partner=True
+                elif zone=='deck' and original is None and found[0] in verified:original=pos
+        if not original or not partner:return None
+        self.fusion_type='brave'
+        if not self._remember_fusion_pick(frame,reader,'neos',original,False):
+            self.fusion_type=None
+            return None
+        self.warm_fusion=True
+        self.resume_grid=tuple(grid)
+        self.materials=['neos']
+        self.waiting=True
+        self.action_time=time.monotonic()
+        logging.info('fusion-resume: turn=%s 复核勇猛首材页，重绑原版新宇侠，待同格确认',self.turn)
+        return original,'选择融合素材 · neos'
+
+    def _warm_fusion_panel(self,frame,reader):
+        window=self._early_fusion_window(frame,reader)
+        if window is not True:return window
+        title=line(frame,reader,(482,538,881,570),.90)
+        extra=title=='选择一个融合怪兽特殊召唤。' or _fusion_prompt(frame,reader,'extra')
+        if not extra and title!='选择卡送去墓地。' and not _fusion_prompt(frame,reader,'fusion'):return None
+        if self.waiting:
+            if (not self.fusion_pick or self.fusion_type!='brave'
+                    or extra==bool(self.materials)
+                    or blue_ratio(frame,(681,876,944,926))<.80):
+                return None
+            key='brave' if extra else self.materials[-1]
+            return True if key in _FUSION_NAMES and _fusion_name(frame,reader,key) else None
+        footer=np.asarray(frame.crop((692,883,931,919)),dtype=np.int16)
+        gray=(np.ptp(footer,axis=2)<12)&(footer[:,:,1]>25)&(footer[:,:,1]<135)
+        if gray.mean()<.75:return None
+        if not extra:
+            if self.fusion_type!='brave' or self.materials not in ([],['neos']):
+                return None
+            previous=_FUSION_NAMES['neos' if self.materials else 'brave']
+            return True if line(frame,reader,(25,550,352,588),.90) in previous else None
+        if (self.warm_fusion or self.fusion_type or self.materials
+                or line(frame,reader,(25,550,152,588),.90)!='新宇结合'):return None
+        cards=card_matches(frame,extra=True)
+        if [name for name,_ in cards]!=['earth','knight','brave','brave','brave']:return None
+        for i,(_,pos) in enumerate(cards):
+            x,y=round(pos[0]*1626),round(pos[1]*971)
+            if (abs(x-545-i*107)>3 or abs(y-638)>3 or card_side(frame,x,y)!='own'
+                    or not _level_seven_slot(frame,reader,pos)):return None
+        return True
+
+    def _weak_fusion(self,frame,reader,ready):
+        """Identify a dimmed title without authenticating a pick by title."""
+        source=self.fusion_source
+        if (source not in ('instant','fusion','poly') or self.contact!=(source=='instant')
+                or self.state!='scan' or self.turn!=self.observed_turn
+                or self.effect or self.chain_choice or self.discard or self.search_retry is not None
+                or (source=='fusion' and self.fusion_turn!=self.turn)
+                or (source!='fusion' and self.fusion_turn==self.turn)):
+            return None
+        if ready:
+            if not self.waiting or self.fusion_pick is None:return None
+            if (source=='fusion' and self.turn in (1,2) and self.fusion_type=='brave'
+                    and not self._warm_fusion_panel(frame,reader)):return None
+            # The normal confirmation verifies turn, action step, title,
+            # both headings, level, physical slot, owner, zone and artwork.
+            return 'bound'
+        if self.waiting or self.fusion_pick:
+            # Only Routes.retry can reissue a bound tap. Its own checks include
+            # the untouched grey state, art, normal ownership, slot and level.
+            if self.waiting and self.fusion_pick and self.routes and self.routes.active:return 'bound'
+            return None
+        if source=='fusion' and self.turn in (1,2) and self.fusion_type in (None,'brave'):
+            if self._warm_fusion_panel(frame,reader) is not True:return None
+            return _FUSION_TITLES['extra' if not self.fusion_type else source][0]
+        if self.fusion_type is None:
+            labels={'fusion':('新宇结合',),'instant':('奇迹接触',),'poly':('奇迹结合','奇迹融合')}
+            if (self.materials or line(frame,reader,(25,550,152,588),.90) not in labels[source]
+                    or not _fusion_prompt(frame,reader,'extra')):return None
+            return _FUSION_TITLES['extra'][0]
+        if (self.fusion_type not in ('earth','knight','brave') or self.materials not in ([],['neos'])
+                or not _fusion_prompt(frame,reader,source)):return None
+        previous='neos' if self.materials else self.fusion_type
+        if line(frame,reader,(25,550,352,588),.90) not in _FUSION_NAMES[previous]:return None
+        return _FUSION_TITLES[source][0]
+
+    def _remember_panel(self,frame,point,kind,label,guarded,key=None):
+        """Retain the exact physical choice across changes of background."""
+        slot=_picker_slot(point)
+        if slot and frame is not None and frame.size==(1626,971):
+            x,y=slot
+            side=card_side(frame,x,y)
+            zone=_material_zone(frame,x,y-1) if side=='own' else None
+            if guarded:
+                owner='own' if kind in ('chain','search','optional','discard') else 'enemy'
+                if side!=owner:return None
+                if owner=='own' and zone!={'chain':'grave' if key=='gardna' else 'field',
+                                            'search':'deck','optional':'field','discard':'hand'}[kind]:
+                    return None
+            self.panel_pick=(kind,self.observed_turn,slot,side,zone,key,_fusion_art(frame,x,y),guarded)
+        elif guarded:return None
+        return point,label
+
+    def _same_panel_pick(self,frame,reader,kind):
+        pending=self.panel_pick
+        if not pending:return False
+        what,turn,slot,side,origin,key,art,_=pending
+        x,y=slot
+        if (kind!=what or not turn or self.observed_turn!=turn
+                or side!=('own' if kind in ('chain','optional','search','discard') else 'enemy')
+                or not _picker_marked(frame,x,y,side) or np.abs(_fusion_art(frame,x,y)-art).mean()>4):
+            return False
+        for cy in (639,757):
+            for cx in (545,652,759,866,973,1080):
+                if (cx,cy)==slot:continue
+                owner=card_side(frame,cx,cy)
+                if (owner and _picker_marked(frame,cx,cy,owner)) or _selected_own_slot(frame,cx,cy-1):return False
+        if side=='own':
+            expected={'chain':'grave' if key=='gardna' else 'field',
+                      'search':'deck','optional':'field','discard':'hand'}[kind]
+            if not key or origin!=expected or _material_zone(frame,x,y-1)!=origin:return False
+            if kind=='chain' and (not self.chain_choice or self.chain_choice[0]!=key):return False
+            if not _picker_identity(frame,reader,key):return False
+        return True
+
+    def _weak_picker(self,frame,reader):
+        """Read layout, step, action and control independently of the board.
+        False: no picker. None: a picker exists, but is not safe to operate.
+        """
+        from duel_layout_evidence import opaque_picker_rails,wrapped_picker_rails
+        wrapped=wrapped_picker_rails(frame)
+        if not wrapped and not opaque_picker_rails(frame):return False
+        if (not self.observed_turn or large_card(frame)
+                or line(frame,reader,(973,61,1050,103),.80)!=f'回合{self.observed_turn}'):return None
+        step=line(frame,reader,(921,101,1067,127),.90)
+        if not re.fullmatch('(你|对手)(行动|战斗|结束|抽卡|准备)步骤',step):return None
+        ready=_picker_ready(frame)
+        if ready is None:return None
+        ok=line(frame,reader,(745,882,883,927),.75)
+        if ok not in ('确认','发动效果'):ok=line(frame,reader,(758,884,868,925),.75)
+        if ok=='发动效果':
+            if wrapped:
+                if line(frame,reader,(482,554,881,582),.90)!='要发动卡的效果吗?':return None
+                title=line(frame,reader,(483,531,690,553),.90)
+                if not re.fullmatch('对手宣告了战斗。#?',title):
+                    title=line(frame,reader,(482,529,881,553),.85)
+                if not title or '对手' not in title and '战斗步骤' not in title:return None
+                if '宣告' in title and step!='对手战斗步骤':return None
+            else:
+                title=line(frame,reader,(482,538,881,570),.80)
+                if '连锁' not in title or '效果' not in title:return None
+            if ready:
+                if not self._same_panel_pick(frame,reader,'chain'):return None
+            elif self.chain_choice:return None
+            return title,ok
+        if wrapped or ok!='确认' or self.chain_choice:return None
+        if step=='你行动步骤' and self.fusion_source and not self.effect:
+            title=self._weak_fusion(frame,reader,ready)
+            if title:return title,ok
+        command=_picker_heading(frame,reader)
+        if not command:return None
+        kind,title=command
+        if self.effect:
+            if self.effect=='cyclone' and kind=='destroy':
+                return title,ok  # _cyclone_choice has its own mandatory ownership receipt.
+            if (kind=='discard' and (self.effect!='trap' or not self.discard)
+                    or kind!='discard' and (kind,self.effect) not in (
+                        ('destroy','trap'),('earth','earth'),('book','book'))):return None
+            if kind=='earth' and (self.turn!=self.observed_turn or step!='你行动步骤'):return None
+            if self.effect=='earth' and self.routes and self.routes.active:
+                return title,ok  # the route validates its own slot
+        elif (self.turn!=self.observed_turn or step!='你战斗步骤'
+              or kind not in ('attack','optional','search')):return None
+        if kind=='attack':
+            if (self.state not in ('attack_target','battle') or not self.pending_attacker
+                    or self.pending_attacker not in self.attacked):return None
+            if self.routes and self.routes.knight.targeting:return title,ok
+        if ready and not self._same_panel_pick(frame,reader,kind):return None
+        return title,ok
 
     def modal(self,frame,reader):
+        secondary=self.routes.secondary if self.routes else None
+        if secondary and secondary.busy:
+            result=secondary.tick(self,frame,reader)
+            if result is not False:return result
+        if secondary and secondary.guard_grid(self,frame,reader):return None
+        if self.goal_sample is not None and (self.fusion_pick or self.waiting or not phase_visible(frame)
+                or blue_ratio(frame,(500,540,1140,566))>.50):
+            self.goal_sample=None
+        if self.fusion_pick is not None:
+            if (blue_ratio(frame,(500,540,1140,566))<.58
+                    and self._weak_picker(frame,reader)!=('bound','确认')):return None
+            if (self.routes and self.routes.active and self.waiting and self.state=='scan'
+                    and not self.effect and not self.chain_choice and self.turn==self.observed_turn
+                    and self.fusion_source==self.fusion_pick[1] and self.fusion_type==self.fusion_pick[7]):
+                retry=self.routes.retry(frame,reader,self.turn,self.fusion_pick,time.monotonic()-self.action_time)
+                if retry:return retry
+            return self._confirm_fusion_pick(frame,reader)
+        if (self.fusion_source=='fusion' and self.fusion_type is None
+                and self.turn in (1,2) and self.fusion_turn==self.turn
+                and frame is not None and frame.size==(1626,971)
+                and _fusion_prompt(frame,reader,'fusion')):
+            return self._resume_brave_first(frame,reader)
         if not phase_visible(frame):
             if blue_ratio(frame,(839,530,1000,568))>.70 and line(frame,reader,(842,524,998,575),.65)=='确认':
                 prompt=line(frame,reader,(645,463,980,502),.60)
-                if '效果' in prompt and ('使用' in prompt or '发动' in prompt) and re.search('新[宇字]结合|勇猛新[宇字]侠|大地鼹鼠',prompt):
-                    return px(922,548),'确认新宇侠效果'
+                if mole_defense_prompt(frame,reader,prompt):
+                    return px(922,548),'大地鼹鼠 · 防守时回手'
+                if '效果' in prompt and ('使用' in prompt or '发动' in prompt):
+                    if getattr(self,'bounce',False) and '新空间人大地鼠' in prompt:
+                        return px(922,548),'大地鼹鼠退回手牌'
+                    if re.search('新[宇字]结合|(?:勇猛|英勇)新[宇字]侠|大地鼹鼠',prompt):
+                        return px(922,548),'确认新宇侠效果'
                 if '继续攻击' in prompt and '倒回' in prompt:
+                    if getattr(self,'bounce',False) and self.attack_power==450:
+                        self.state='battle'
+                        self.bounce=False
+                        return self._cancel_panel('倒回取消攻击',px(706,548))
                     enemies=list(field_stats(frame,reader,True))
                     if enemies and min(enemies)[0]>=getattr(self,'attack_power',0) and not getattr(self,'bounce',False):
                         self.state='battle'
-                        return px(706,548),'倒回取消攻击'
+                        return self._cancel_panel('倒回取消攻击',px(706,548))
                     self.state='attack_target'
                     return px(922,548),'倒回继续攻击'
             # Two-button optional effects use a different panel to the chain list.
             if blue_ratio(frame,(839,558,1000,592))>.51 and line(frame,reader,(856,555,987,600),.67)=='确认':
                 prompt=line(frame,reader,(625,436,1004,471),.57)
+                if mole_defense_prompt(frame,reader,prompt):
+                    return px(919,576),'大地鼹鼠 · 防守时回手'
                 if '发动' in prompt and ('大地' in prompt and '新空间' in prompt):
                     return px(919,576),'大地鼹鼠退回手牌'
-                if '发动' in prompt and re.search('勇猛新[宇字]侠|新[宇字]结合',prompt):
+                if '发动' in prompt and re.search('(?:勇猛|英勇)新[宇字]侠|新[宇字]结合',prompt):
                     return px(919,576),'发动新宇侠效果'
             if blue_ratio(frame,(594,395,1035,570))>.39 and line(frame,reader,(728,340,900,381),.65)=='战斗状态':
                 if line(frame,reader,(730,604,896,652),.6)!='确认':return None
                 if blue_ratio(frame,(718,609,907,650))>.6:
                     self.state='scan'
+                    self.position_checked=False
                     return px(813,631),'确认攻击表示'
                 return px(705,484),'选择攻击表示'
             zone=placement(frame,reader)
+            if zone and self.pending_trap_hand_count is not None and zone[0][1]==px(813,680)[1]:
+                self.trap_zone=round(zone[0][0]*1626)
             if zone is not False:return zone
-        if blue_ratio(frame,(500,540,1140,566))<.58:return False
-        title=line(frame,reader,(482,538,881,570),.59)
-        ok=line(frame,reader,(745,882,883,927),.58)
+        warm=blue_ratio(frame,(500,540,1140,566))<.58
+        pending=self.panel_pick
+        guarded=warm or bool(pending and pending[1]==self.observed_turn and pending[-1])
+        if guarded:
+            evidence=self._weak_picker(frame,reader)
+            if not evidence:return evidence
+            title,ok=evidence
+        else:
+            title=line(frame,reader,(482,538,881,570),.59)
+            ok=line(frame,reader,(745,882,883,927),.58)
+        if (self.fusion_type=='brave' and self.fusion_source in _BRAVE_MATERIAL_RANK
+                and ('移回' in title or '拥有者' in title or '送去' in title
+                     or ('选择怪兽' in title and '牌组' in title))
+                and not self.effect and not self.chain_choice):
+            expected=_FUSION_TITLES[self.fusion_source][0]
+            if title not in (expected,expected[:-1]):
+                # The log may have scrolled after a response. Use the active
+                # spell and actual grid; keep the stronger last-resort guards.
+                if (self.contact!=(self.fusion_source=='instant') or self.state!='scan'
+                        or not self.turn or self.turn!=self.observed_turn
+                        or (not self.contact and self.fusion_turn!=self.turn)
+                        or not _fusion_prompt(frame,reader,self.fusion_source)):return None
+                title=expected
+        if self.brave_proof and self.brave_proof[0]=='neos':
+            expected='选择怪兽移回其拥有者的牌组' if self.brave_proof[2]=='instant' else '选择卡送去墓地'
+            if title.rstrip('。')!=expected:return None
         if ok not in ('确定','确认','决定','发动效果') and '选择' in title:
             ok=line(frame,reader,(758,884,868,925),.55)
         if '连锁' in title or ok=='发动效果':
+            if self.routes and self.routes.approved and ok=='发动效果' and self.observed_turn!=self.turn:
+                self.routes.witness_guards(frame,reader,self.observed_turn,card_matches(frame))
             if self.chain_choice and ok=='发动效果':
                 key,label=self.chain_choice
                 if blue_ratio(frame,(681,876,944,926))>.61:
                     title_card=line(frame,reader,(584,232,980,268),.6)
-                    if label in title_card:
+                    correct=(named_quick_spell(key,title_card) if key in ('book','cyclone') else label in title_card)
+                    if correct:
+                        self.panel_pick=None
                         self.chain_choice=None
-                        if key=='trap':
-                            self.trap_set=False
-                            self.effect='trap'
-                            self.discard=True
+                        if key in ('trap','book','cyclone'):
+                            if key=='trap':
+                                self.trap_count=max(0,self.trap_count-1)
+                                self.trap_set=bool(self.trap_count)
+                            self.effect=key
+                            self.discard=key=='trap'
+                            self.disruption_context=self.chain_context
+                            self.disruption_tried.clear()
+                        self.chain_context=None
                         return px(811,901),'发动'+label
                 if time.monotonic()-self.action_time<2.5:return None
                 self.chain_choice=None
-                return px(515,927),'放弃未确认的连锁'
+                self.chain_context=None
+                return self._cancel_panel('放弃未确认的连锁')
             # The chain question wraps to two lines. Reading both as a
             # single line can merge the attacking player with the footer.
             if ok=='发动效果' and ('宣告' not in title and '召唤' not in title):
-                title=line(frame,reader,(483,531,690,553),.65) or title
+                extra=line(frame,reader,(483,531,690,553),.65)
+                if extra and extra not in title:title+=extra
             if self.effect and ok=='发动效果' and blue_ratio(frame,(482,903,542,945))>.54:
                 return px(515,927),'不追加连锁'
-            attack='攻击' in title or '宣告了战斗' in title
-            end='结束' in title and '回合' in title
-            if '对手' in title and (attack or end) and ok=='发动效果':
+            attack=bool(re.search(r'宣告了?攻击|攻击宣言|宣告了?战斗|进行攻击',title))
+            end=bool(re.search(r'结束回合|回合.{0,7}结束(?!战斗)|进入结束阶段',title)) and '结束战斗阶段' not in title
+            # Overlapping OCR crops can concatenate the clipped tail of one
+            # reading with the next reading of the same prompt. The legacy
+            # regex would then enable MST without validating this new wording.
+            # Keep that form read-only until its true target flow is verified.
+            if '结束其回合' in title:end=False
+            circle=is_circle(title) and any(x in title for x in ('发动','效果','召唤'))
+            interrupt=break_summon_threat(title)
+            if '对手' in title and (attack or end or circle or interrupt) and ok=='发动效果':
                 cards=card_matches(frame)
-                for key,label in [('gardna','死灵守卫者'),('trap','雷破')]:
-                    if end and key=='gardna':continue
+                candidates=named_response_order(title) if attack else ()
+                labels={'gardna':'死灵守卫者','trap':'雷破','book':'月之书','cyclone':'旋风'}
+                context=None
+                responding_to=None
+                if interrupt and not attack and self.verified_discard_budget>0:
+                    candidates=('trap',)
+                    context='named_break'
+                if circle:
+                    context='circle'
+                    candidates=('cyclone',)+candidates
+                if end and not circle and any(name=='cyclone' for name,_ in cards) and enemy_backrow_visible(frame):
+                    context='backrow'
+                    candidates=('cyclone',)
+                if attack and not circle and any(name=='book' for name,_ in cards):
+                    enemies=list(field_stats(frame,reader,True))
+                    allies=list(field_stats(frame,reader))
+                    marked=enemies if len(enemies)==1 else [unit for unit in enemies if attack_arrow(frame,*unit[1])]
+                    if len(marked)==1:
+                        power,responding_to=marked[0]
+                        context=quick_window(title,True,False,(0,False),power,
+                                             max((p for p,_ in allies),default=0))
+                    if context=='dangerous_attack':
+                        # Don't discard a card to stop an attack Book can stop for free.
+                        candidates=('book',)+candidates
+                for key in candidates:
+                    label=labels[key]
                     for name,pos in cards:
                         if name!=key:continue
-                        if end and (not board_load(frame)[0] or not any(k!='fusion' for k,_ in card_matches(frame,True))):continue
-                        if key=='trap' and card_side(frame,round(pos[0]*1626),round(pos[1]*971))!='own':continue
+                        if key!='gardna' and card_side(frame,round(pos[0]*1626),round(pos[1]*971))!='own':continue
+                        if key in ('book','cyclone') and self.observed_turn is not None and self.set_turn.get(key)==self.observed_turn:
+                            continue
+                        choice=self._remember_panel(frame,pos,'chain','选择'+label,guarded,key)
+                        if not choice:continue
                         self.chain_choice=key,label
+                        if key=='cyclone':self.cyclone_target=None
+                        self.chain_target=responding_to if key=='book' else None
+                        self.chain_context=context if key in ('book','cyclone','trap') else None
+                        self.interrupt_aliases=interrupt if key=='trap' and context=='named_break' else ()
                         self.action_time=time.monotonic()
-                        return pos,'选择'+label
+                        return choice
             if blue_ratio(frame,(482,903,542,945))>.54:
                 if self.state not in ('attack_menu','attack_target'):self.state='scan'
                 return px(515,927),'不追加连锁'
             return None
+        if self.effect=='cyclone':
+            if ok not in ('确定','确认','决定'):return None
+            return self._cyclone_choice(frame,reader,title)
+        if (title.startswith(('选择卡并将其破坏','选择要破坏的卡','选择要破坏的魔法'))
+                and (self.effect!='trap' or not legal_enemy_slots(frame))):
+            return None
         if self.effect and ok in ('确定','确认','决定'):
+            if self.effect=='earth' and self.routes and self.routes.active:
+                command=self.routes.bounce(frame,reader,self.observed_turn)
+                if command and not self.routes.active:
+                    self.effect=None
+                    self.twin_bounce=False
+                    self.state='scan'
+                return command
             if self.discard:title+=line(frame,reader,(708,515,923,542),.55)
             discarding=self.discard and any(k in title for k in ('丢弃','弃掉','舍弃','手牌','手卡','扔掉','送去墓地'))
+            if self.effect=='earth' and self.twin_bounce:
+                twins=[s for s in legal_enemy_slots(frame) if _dragon_slot(frame,reader,s,'twin')]
+                if len(twins)!=1:return None
+                if blue_ratio(frame,(681,876,944,926))<=.61:
+                    if twins[0] in self.disruption_tried:return None
+                    self.disruption_tried.add(twins[0])
+                    return self._remember_panel(frame,px(*twins[0]),'earth','大地新宇侠 · 选择双爆裂龙',guarded)
+                if (twins[0] not in self.disruption_tried or not _selected_enemy(frame,*twins[0])
+                        or known_battle_wall(line(frame,reader,(584,232,772,268),.90))!='twin'):
+                    return None
+                self.twin_bounce=False
             if blue_ratio(frame,(681,876,944,926))>.61:
-                if discarding:self.discard=False
-                else:self.effect=None
+                if self.disruption_context=='named_break' and not discarding:
+                    selected=line(frame,reader,(584,232,980,268),.78)
+                    if not any(name in selected for name in self.interrupt_aliases):
+                        remaining=[slot for slot in legal_enemy_slots(frame) if slot not in self.disruption_tried]
+                        if time.monotonic()-self.action_time<.45:return None
+                        if remaining:
+                            self.disruption_tried.add(remaining[0])
+                            self.action_time=time.monotonic()
+                            return self._remember_panel(frame,px(*remaining[0]),'destroy','核对雷破打断目标',guarded)
+                        if line(frame,reader,(482,903,542,945),.68)=='取消':
+                            self.effect=None
+                            self.disruption_context=None
+                            return self._cancel_panel('取消未确认的雷破目标')
+                        return None
+                if discarding:
+                    if self.disruption_context=='named_break' and not getattr(self,'break_cost_verified',False):
+                        return None
+                    self.break_cost_verified=False
+                    self.verified_discard_budget=max(0,self.verified_discard_budget-1)
+                    self.discard=False
+                else:
+                    self.effect=None
+                    self.disruption_context=None
                 self.state='scan'
+                self.panel_pick=None
                 return px(811,901),'确认弃牌' if discarding else '确认干扰目标'
             if discarding:
                 cards=card_matches(frame)
-                for key in ('gardna','neos','instant','poly','trap','book','cyclone','alias','mole','fusion'):
+                named_break=self.disruption_context=='named_break'
+                for key in (('gardna','alias') if named_break else ('gardna','neos','trap','alias','cyclone','book','poly','instant','mole','fusion')):
                     for name,pos in cards:
                         if name==key and card_side(frame,round(pos[0]*1626),round(pos[1]*971))=='own':
-                            return pos,'雷破弃牌 · '+key
-                if card_side(frame,545,639)=='own':return px(545,639),'雷破弃牌'
+                            choice=self._remember_panel(frame,pos,'discard','雷破弃牌 · '+key,guarded,key)
+                            if not choice:continue
+                            self.break_cost_verified=True
+                            return choice
+                if guarded:return None
+                if not named_break and card_side(frame,545,639)=='own':return px(545,639),'雷破弃牌'
                 return None
             slots=legal_enemy_slots(frame)
             if slots:
-                pos=target_slot(frame,reader,100000,strongest=True,intercept=self.effect=='trap') if self.effect!='cyclone' else None
+                if self.disruption_context=='named_break':
+                    remaining=[slot for slot in slots if slot not in self.disruption_tried]
+                    if remaining:
+                        self.disruption_tried.add(remaining[0])
+                        self.action_time=time.monotonic()
+                        return self._remember_panel(frame,px(*remaining[0]),'destroy','核对雷破打断目标',guarded)
+                    return None
+                pos=target_slot(frame,reader,100000,strongest=True,
+                                intercept=self.effect=='trap',
+                                preferred=self.chain_target if self.disruption_context=='dangerous_attack' else None,
+                                strict=self.disruption_context=='dangerous_attack')
+                group={'trap':'destroy','book':'book','earth':'earth'}.get(self.effect)
                 if pos and any(abs(px(x,y)[0]-pos[0])<.02 and y==639 for x,y in slots):
-                    return pos,'干扰对手怪兽'
-                return px(*slots[0]),'选择对手卡片'
+                    return self._remember_panel(frame,pos,group,'干扰对手怪兽',guarded)
+                if self.disruption_context=='dangerous_attack' and len(slots)>1:
+                    if line(frame,reader,(482,903,542,945),.62)=='取消':
+                        self.effect=None
+                        self.disruption_context=None
+                        return self._cancel_panel('取消未核实的攻击怪兽')
+                    return None
+                return self._remember_panel(frame,px(*slots[0]),group,'选择对手卡片',guarded)
             if blue_ratio(frame,(482,903,542,945))>.54:
                 self.effect=None
-                return px(515,927),'取消未核实目标'
+                return self._cancel_panel('取消未核实目标')
             return None
         if not any(k in title for k in ('选择','素材','墓地','召唤','攻击对象','送去','返回卡组','放回卡组','回到卡组','返回牌组','展示','出示','加入手牌')):
             return False
+        if '攻击对象' in title and getattr(self,'bounce',False) and self.attack_power==450:
+            # A lone blocker is auto-targeted. A new choice means the board changed.
+            if line(frame,reader,(482,903,542,945),.62)=='取消':
+                self.state='battle'
+                self.bounce=False
+                return self._cancel_panel('取消未核实的攻击目标')
+            return None
+        search='加入手卡' in title or '牌组加' in title or (self.search_retry is not None and title.startswith('选择卡从'))
+        choosing_extra='融合怪兽' in title or '额外卡组' in title
+        if '攻击对象' in title and self.routes and self.routes.knight.targeting:
+            blade=self.routes.knight
+            if (self.pending_attacker!=blade.lane or self.attack_power!=2500
+                    or self.observed_turn!=self.turn or ok not in ('确认','确定')):return None
+            action=blade.panel(frame,reader,self.turn)
+            if action:
+                self.action_time=time.monotonic()
+                if not blade.targeting:self.state='battle'
+                return action
+            if time.monotonic()-self.action_time>=1.5 and line(frame,reader,(482,903,542,945),.90)=='取消':
+                blade.targeting=False
+                self.state='battle'
+                return self._cancel_panel('骑士 · 取消未核实攻击目标')
+            return None
+        if self.alt_retry is not None and '攻击对象' not in title:return None
         if ok in ('确定','确认','决定') and blue_ratio(frame,(681,876,944,926))>.61:
+            if (self.fusion_type!='god' and (choosing_extra or '融合素材' in title
+                    or (self.fusion_type in ('brave','knight','earth')
+                        and any(s in title for s in ('移回其拥有者','选择卡送去墓地'))))):
+                return None  # no matching recorded pick: never accept a highlighted default
+            if '移回其拥有者' in title:
+                if not self.waiting or self.fusion_type=='brave':return None
+                self.brave_proof=None
+            if choosing_extra:
+                # A highlighted footer after the animation is not proof that
+                # this run selected anything. Never confirm a skipped frame.
+                if not self.waiting or self.fusion_type not in ('brave','earth','knight','god') or self.materials:
+                    return None
+                self.extra_cover_waits=0
+            if self.waiting and search:
+                correction=self._check_brave_search(frame,reader)
+                if correction:
+                    return self._remember_panel(frame,correction[0],'search',correction[1],guarded,'fusion')
+                if correction is None:return None
+            self.search_retry=None
+            if '攻击对象' in title and not getattr(self,'bounce',False):
+                name=line(frame,reader,(584,232,980,268),.76)
+                wall=known_battle_wall(name)
+                if not wall and self.alt_retry is None and self.attack_power>=3000 and any(
+                        _selected_enemy(frame,*s) and _dragon_slot(frame,reader,s,'twin')
+                        for s in legal_enemy_slots(frame)):
+                    return None
+                if self.alt_retry is not None:
+                    slot=self.alt_retry
+                    if (name not in ('青眼亚白龙','青眼亞白龍')
+                            or line(frame,reader,(25,550,204,589),.90)!=name
+                            or not _selected_enemy(frame,*slot)
+                            or not _dragon_slot(frame,reader,slot,'alternative')):
+                        return None
+                    attack=line(frame,reader,(747,266,884,306),.90)
+                    if not re.fullmatch(r'ATK/[0-9]{3,4}',attack) or int(attack[4:])>=self.attack_power:
+                        return None
+                    self.alt_retry=None
+                if wall:
+                    life=opponent_lp(frame,reader) if wall=='twin' else None
+                    attack=line(frame,reader,(747,266,884,306),.90) if life else ''
+                    can_hit=(life and self.fusion_type!='knight' and re.fullmatch(r'ATK/[0-9]{3,4}',attack)
+                             and self.attack_power-int(attack[4:])>=life)
+                    if not can_hit:
+                        retry=self._retarget_twin(frame,reader) if wall=='twin' else None
+                        if retry:return self._remember_panel(frame,retry[0],'attack',retry[1],guarded)
+                        if line(frame,reader,(482,903,542,945),.62)=='取消':
+                            self.state='battle'
+                            self.waiting=False
+                            return self._cancel_panel('取消攻击 · 已确认战斗抗性')
+                        return None
             self.state='scan'
             self.waiting=False
+            self.panel_pick=None
+            if self.warm_fusion and len(self.materials)==2:self.warm_fusion=False
             return px(811,901),'确认选择'
         # The title slides in before the grid. Until the footer appears the
         # artwork below it can still belong to a card on the field.
         if ok not in ('确定','确认','决定'):return None
+        if self.search_retry is not None and search:return None  # never click the replacement twice
         if self.waiting and time.monotonic()-self.action_time<1.5:return None
         if '任意效果' in title and card_side(frame,545,639)=='own':
-            return px(545,639),'选择可发动效果'
+            key=next((name for name,pos in card_matches(frame) if _picker_slot(pos)==(545,639)),None) if frame is not None else None
+            if guarded and key!='brave':return None
+            return self._remember_panel(frame,px(545,639),'optional','选择可发动效果',guarded,key)
         if '攻击对象' in title:
-            target=target_slot(frame,reader,100000 if getattr(self,'bounce',False) else getattr(self,'attack_power',0))
-            if target:return target,'选择低攻击力目标'
-            if ok in ('确定','确认') and np.asarray(frame.crop((516,600,577,687))).std()>40:
-                return px(545,639),'选择攻击对象'
+            if self.alt_retry is not None:return None
+            bounce=getattr(self,'bounce',False)
+            defending=getattr(self,'planned_defense',False)
+            target=target_slot(frame,reader,100000 if bounce else getattr(self,'attack_power',0),
+                               preferred=getattr(self,'planned_defender',None),
+                               defending=defending,strict=defending or (bounce and self.planned_defender is not None))
+            if target:return self._remember_panel(frame,target,'attack','选择已核实攻击目标',guarded)
+            # The first populated portrait is not necessarily a safe target.
+            legal=legal_enemy_slots(frame)
+            if legal and any(card_side(frame,x,y)=='own' for y in (639,757)
+                             for x in (545,652,759,866,973,1080)):return None
+            if (legal==[(545,639),(652,639)] and ok=='确认' and not self.waiting
+                    and self.state in ('attack_target','battle') and not bounce and not defending
+                    and self.planned_defender is None and self.pending_attacker in self.attacked
+                    and self.observed_turn==self.turn and 3000<=self.attack_power<=9999 and reader is not None
+                    and _paired_set_targets(frame,reader,self.pending_attacker,self.attack_power,self.turn)):
+                self.waiting=True
+                self.action_time=time.monotonic()
+                return self._remember_panel(frame,px(*legal[0]),'attack','选择已核实里守目标',guarded)
+            if len(legal)==1 and not any(field_stats(frame,reader,True)):
+                # A damaged red edge must not turn either half of a pair into
+                # the legacy single-target fallback.
+                if all(_horizontal_back(frame,x) is not None for x in (545,652)):return None
+                if bounce or getattr(self,'attack_power',0)>=1800:
+                    return self._remember_panel(frame,px(*legal[0]),'attack','攻击唯一可选暗牌',guarded)
+            if time.monotonic()-getattr(self,'action_time',0)>=1.5:
+                if line(frame,reader,(482,903,542,945),.62)=='取消':
+                    self.state='battle'
+                    return self._cancel_panel('取消未核实的攻击目标')
             return None
-        options=card_matches(frame)
-        if '融合怪兽' in title or '额外卡组' in title:
-            order=['brave','earth','rainbow','storm','magma','chaos','god']
+        # Neos Fusion can still obscure the centre of an otherwise ready grid.
+        # Give the overlay at most two reads; never relax the portrait, level
+        # or material checks if it remains visible.
+        if choosing_extra and self.extra_cover_waits<2 and large_card(frame):
+            self.extra_cover_waits+=1
+            return None
+        options=card_matches(frame,extra=True) if choosing_extra else card_matches(frame)
+        spare_mole=False
+        if choosing_extra:
+            from jaden_extra import ExtraBoard, order_extra
+            context=self.extra_board if hasattr(self,'extra_board') else ExtraBoard(turn=self.turn or 1)
+            twin=(self.fusion_source in ('instant','fusion') and context.turn>1
+                  and _visible_twin(frame,reader))
+            # The generic picker knows three reliable recipes. Additional
+            # cards require their own opt-in, proof-bound transaction below.
+            order=[k for k in order_extra(self.fusion_source,context,twin or getattr(self,'prefer_earth',False))
+                   if k in ('brave','earth','knight')]
+            if secondary and secondary.guard_grid(self,frame,reader,extra=True):return None
+            if self.routes and self.turn==self.observed_turn:
+                order=self.routes.extra_order(frame,reader,self.turn,self.fusion_source,order,options)
+                if secondary and secondary.busy:return secondary.open(self)
+            if self.fusion_source=='poly' and not guarded:
+                # Miracle Fusion cannot substitute contact-only Neos. Divine
+                # Neos is a regular Fusion Summon when the game offers it.
+                if (not any(name in order for name,_ in options)
+                        and title=='选择一个融合怪兽特殊召唤。'
+                        and ok=='确认'
+                        and line(frame,reader,(25,550,152,588),.89) in ('奇迹结合','奇迹融合')):
+                    pos=divine_fusion_slot(frame)
+                    if pos is not None:
+                        self.fusion_type='god'
+                        self.materials=[]
+                        self.action_time=time.monotonic()
+                        self.waiting=True
+                        return pos,'选择融合怪兽 · god'
             self.materials=[]
+            self.brave_proof=None
             label='选择融合怪兽'
-        elif self.contact and any(k in title for k in ('素材','移回其拥有者','返回卡组','放回卡组','回到卡组','返回牌组')):
-            order=['neos','mole','alias','gardna'] if self.fusion_type=='earth' else ['neos','gardna','alias','mole']
-            order=[k for k in order if k not in self.materials]+self.materials
+        elif (self.fusion_type=='brave' and self.fusion_source in _BRAVE_MATERIAL_RANK
+                and any(t in title for t in ('移回其拥有者','素材','送去','放回卡组','回到卡组','返回牌组'))):
+            verified=self._verified_brave_slots(frame,reader,title,options)
+            ranked=rank_brave_materials(self.fusion_source,self.materials,verified)
+            if not ranked:return None
+            if (self.fusion_source=='fusion' and ranked[0][0]=='mole'
+                    and self.brave_proof==('neos',self.turn,'fusion')
+                    and self._brave_fusion_page(frame,reader)):
+                def zone_at(point):
+                    x=545+107*round((point[0]*1626-545)/107)
+                    return _material_zone(frame,x,638 if point[1]*971<698 else 757)
+                ranked=rank_brave_materials('fusion',self.materials,verified,zone_of=zone_at)
+                spare_mole=ranked[0][0]=='alias' and zone_at(ranked[0][1])=='deck'
+            last=('gardna' if self.fusion_source=='instant' else 'alias')
+            if ranked[0][0]==last and not spare_mole and not self._last_brave_material(frame,reader,options,False):return None
+            order=[ranked[0][0]]
+            options=ranked
+            label='选择融合素材'
+        elif '移回其拥有者' in title or (self.contact and any(k in title for k in ('素材','返回卡组','放回卡组','回到卡组','返回牌组'))):
+            # Contact shuffles away GY resources rather than feeding the GY.
+            if not self.contact or self.fusion_type not in ('earth','knight'):return None
+            order={'earth':['neos','mole'],
+                   'knight':['neos','alias','gardna']}[self.fusion_type]
+            order=[k for k in order if k not in self.materials]
             label='选择融合素材'
         elif '墓地' in title and any(k in title for k in ('放置','场上','特殊召唤')):
             order=['brave','neos','gardna','alias','mole']
             label='从墓地返回场上'
         elif any(k in title for k in ('墓地','素材','送去')):
-            order=['neos','gardna','alias','mole']
-            if self.fusion_type=='earth':order=['neos','mole','gardna','alias']
-            order=[k for k in order if k not in self.materials]+self.materials
+            if self.fusion_type=='god':
+                if self.fusion_source!='poly' or len(self.materials)>=5:
+                    return None
+                # Respond only to identified HERO/Neos/Neo-Spacian entries the
+                # game currently offers. A second physical copy is legal.
+                order=['neos','mole','alias','brave','earth','knight']
+            elif self.fusion_type=='earth':
+                order=['neos','mole']
+            elif self.fusion_type=='knight':
+                order=['neos','gardna','alias']
+            elif self.fusion_type=='brave' and self.fusion_source=='poly':
+                order=['neos','mole','gardna']
+            else:
+                return None
+            if self.fusion_type!='god':
+                order=[k for k in order if k not in self.materials]
             label='选择融合素材'
         elif '加入手' in title or '牌组加' in title:
             order=['fusion','instant','neos','alias']
@@ -517,22 +2330,53 @@ class Jaden:
         else:
             order=['neos','alias','fusion','instant','gardna','mole']
             label='选择技能卡片'
+        if label=='选择融合素材' and self.routes:
+            chosen=self.routes.material(frame,reader,self.observed_turn,self.fusion_source,
+                                        self.fusion_type,self.materials,options)
+            if chosen is not None:options=chosen
         for key in order:
             for name,pos in options:
                 if name!=key:continue
                 if pos[1]>.72 and card_side(frame,round(pos[0]*1626),round(pos[1]*971))!='own':continue
-                if label=='选择融合怪兽':self.fusion_type=name
-                if label=='选择融合素材':self.materials.append(name)
+                if label=='选择融合怪兽':
+                    if not _level_seven_slot(frame,reader,pos):continue
+                    if not self._remember_fusion_pick(frame,reader,name,pos,True):continue
+                    if secondary:secondary.bound()
+                    self.warm_fusion=warm
+                    self.fusion_type=name
+                    self.twin_bounce=twin and name=='earth'
+                if label=='选择融合素材':
+                    if warm and ((not self.materials and name!='neos')
+                                 or card_side(frame,round(pos[0]*1626),round(pos[1]*971))!='own'):continue
+                    if self.fusion_type in ('brave','earth','knight'):
+                        if self.fusion_source not in ('instant','fusion','poly'):continue
+                        if (self.fusion_source=='poly' or self.fusion_type!='brave') and not _fusion_prompt(
+                                frame,reader,self.fusion_source):continue
+                        if not self._remember_fusion_pick(frame,reader,name,pos,False):continue
+                    if spare_mole:
+                        self.brave_proof=('spare-field-mole',self.turn,self.fusion_source)
+                    elif self.brave_proof:
+                        last='gardna' if self.fusion_source=='instant' else 'alias'
+                        self.brave_proof=(name,self.turn,self.fusion_source) if name==last else None
+                    self.materials.append(name)
                 self.action_time=time.monotonic()
+                if label=='检索补牌':
+                    choice=self._remember_panel(frame,pos,'search',label+' · '+name,guarded,key)
+                    if not choice:continue
+                    self.waiting=True
+                    return choice
                 self.waiting=True
                 return pos,label+' · '+name
         # First occupied cell of a required choice, restricted to the duel overlay.
-        if ok in ('确定','确认') and np.asarray(frame.crop((516,600,577,687))).std()>40:
+        if label in ('选择融合怪兽','选择融合素材'):
+            return None  # an occupied first cell is not an identified option
+        if not guarded and ok in ('确定','确认') and np.asarray(frame.crop((516,600,577,687))).std()>40:
             return px(545,639),label
         return None
 
     def step(self,frame,reader,top,turn):
         if self.turn!=turn:self.begin(turn)
+        previous,self.goal_sample=self.goal_sample,None
         if '抽' in top:
             if phase_visible(frame):return None
             if large_card(frame):
@@ -549,6 +2393,9 @@ class Jaden:
             self.draw_clicks[label]=count+1,now
             return point,label
         battle='战斗' in top or '战步' in top
+        if battle and self.goal_preserved:
+            logging.info('fusion-goal: battle turn=%s 已进入战斗步骤，按现有攻击菜单逐次复核',turn)
+            self.goal_preserved=False
         if not battle and '行动' not in top:return None
         # The session has already handled any modal. Only advance a visible
         # speech bubble or full card while the normal action menu is hidden.
@@ -562,6 +2409,13 @@ class Jaden:
                 if self.last_animation==label:return None
                 self.last_animation=label
                 return point,label
+            if (battle and top.startswith('你') and self.state in ('scan','battle','attack_target')
+                    and not self.closed_wall_detail and not self.waiting and not self.bounce
+                    and not self.effect and not self.chain_choice and reader is not None
+                    and _settled_twin_detail(frame,reader,turn)):
+                self.closed_wall_detail=True
+                self.state='battle'
+                return (.69,.5),'收起已结算的双爆详情'
         self.last_animation=None
         def button(choices,rect=(475,553,1150,932)):
             boxes=region(frame,reader,rect)
@@ -579,6 +2433,7 @@ class Jaden:
                 if point:
                     self.state='scan'
                     self.effect='earth'
+                    self.disruption_tried.clear()
                     self.discard=False
                     return point,'发动大地新宇侠'
             if time.monotonic()-self.action_time<.95:return None
@@ -589,88 +2444,195 @@ class Jaden:
             if yes:return yes,'确认结束回合'
             return phase_button(frame,turn,True)
         if self.state=='position':
+            flip=button(['反转召唤','反轉召喚','翻转召唤','翻轉召喚'],(556,634,1071,806)) if frame is not None else None
+            if flip:
+                self.state='scan'
+                return flip,'反转召唤 · 恢复战斗'
             if line(frame,reader,(754,743,872,772),.63)=='攻击状态' and line(frame,reader,(754,725,872,752),.6)=='改为':
                 self.state='scan'
                 return px(813,700),'转为攻击表示'
             target=button(['攻击状态','攻击表示','变更为攻击表示','变为攻击表示','攻击形式'],(562,655,1063,807))
+            if target:
+                self.state='scan'
+                return target,'转为攻击表示'
+            if time.monotonic()-self.action_time<1.25:return None
             self.state='scan'
-            if target:return target,'转为攻击表示'
             return (.69,.5),'取消表示变更'
         if self.state=='hand':
             action,name=self.target
+            if self.routes and self.routes.offer and action=='fusion':
+                import jaden_route_vision as proof
+                route=self.routes.offer
+                if ((turn,name)!=(route.turn,route.source) or self.observed_turn!=turn
+                        or self.effect or self.chain_choice or self.waiting
+                        or not proof.turn_ok(frame,reader,turn)):return None
             label=line(frame,reader,(683,732,813,778),.56)
             center=line(frame,reader,(759,730,870,780),.56) if action=='set' else ''
             right=line(frame,reader,(844,733,928,778),.56) if action=='set' else ''
-            title=line(frame,reader,(584,232,980,268),.5) if action in ('fusion','support') else ''
+            title=line(frame,reader,(584,232,980,268),.5) if action in ('fusion','support') or name in ('book','cyclone') else ''
+            if name=='book':
+                # The wide crop can drop the leading 月 and include background.
+                # A clipped suffix only permits a reread, not a click.
+                if not title or title.startswith(('之书','之書')):
+                    title=line(frame,reader,(584,232,720,268),.90)
+                if title not in ('月之书','月之書'):title=''
             self.state='scan'
             if action=='summon' and '召唤' in label and '上级' not in label:
                 self.summoned=True
                 return px(754,715),'通常召唤 · '+name
-            if action=='fusion' and name=='instant' and '发动' in label and '奇迹接触' in title:
+            if action=='fusion' and name in ('instant','poly') and self.fusion_turn!=turn and '发动' in label:
+                # The international client uses 奇迹结合 for Miracle Fusion (CID 6432).
+                expected='奇迹接触' if name=='instant' else '奇迹融合'
+                if name=='poly' and title=='奇迹结合':expected=title
+                if name=='instant':
+                    # Only the two observed wide-crop errors permit a reread.
+                    # The short title alone also appears in the search grid.
+                    if (title in ('奇迹接','奇迹接触品') and label=='发动效果'
+                            and line(frame,reader,(584,232,728,268),.90)==expected
+                            and line(frame,reader,(25,550,144,589),.90)==expected
+                            and line(frame,reader,(683,732,813,778),.90)=='发动效果'):
+                        title=expected
+                    matched=(top.startswith('你') and '行动' in top and title==expected
+                             and label in ('发动','发动效果'))
+                else:
+                    matched=expected in title
+                if matched:
+                    self.fusion_type=None
+                    self.brave_proof=None
+                    self.materials=[]
+                    self.contact=name=='instant'
+                    self.fusion_source=name
+                    self.earth_checked=False
+                    if self.routes:self.routes.activate(turn,name)
+                    return px(754,715),'发动'+expected
+            if action=='fusion' and name=='fusion' and self.fusion_turn!=turn and '发动' in label and ('新宇结合' in title or '新宇融合' in title):
                 self.fusion_type=None
+                self.brave_proof=None
                 self.materials=[]
-                self.contact=True
-                return px(754,715),'发动奇迹接触'
-            if action=='fusion' and name=='fusion' and '发动' in label and ('新宇结合' in title or '新宇融合' in title):
-                self.fusion_type=None
                 self.contact=False
+                self.fusion_source='fusion'
+                self.earth_checked=False
                 self.fusion_turn=turn
+                if self.routes:self.routes.activate(turn,name)
                 return px(754,715),'发动新宇结合'
-            if action=='support' and '发动' in label and (('之书' in title) if name=='book' else any(k in title for k in ('旋风','气旋'))):
+            if (action=='support' and '发动' in label and named_quick_spell(name,title)
+                    and (name!='cyclone' or (self.cyclone_ready and time.monotonic()-self.action_time<4))):
                 self.effect=name
                 self.discard=False
+                self.disruption_context=None
+                self.disruption_tried.clear()
+                self.cyclone_ready=False
+                self.cyclone_target=None
                 return px(754,715),'发动'+('月之书' if name=='book' else '旋风')
             if action=='set':
-                if '放置' in right or '放置' in center:
+                set_terms=('放置','盖放','覆盖','覆蓋','放盖','放蓋')
+                matched=lambda value:any(term in value for term in set_terms)
+                named=name not in ('book','cyclone') or named_quick_spell(name,title)
+                if name=='trap':
+                    named=(self.selected_trap is not None
+                           and line(frame,reader,(584,232,728,268),.90)=='雷破')
+                if name=='book' and turn>1:
+                    # No Set button means no legal placement; never fall back
+                    # to the left Activate button or a partial negative label.
+                    named=named and (right in set_terms or center in set_terms)
+                    if right not in set_terms:right=''
+                if named and (matched(right) or matched(center) or matched(label)):
                     if name=='gardna':self.summoned=True
-                    if name=='trap':self.trap_set=True
-                    return px(874 if '放置' in right else 811,715),'盖放 · '+name
+                    if name=='trap':
+                        self.pending_trap_hand_count,self.trap_before=self.selected_trap
+                        self.selected_trap=None
+                        self.trap_zone=None
+                        self.trap_checks=0
+                    if name in ('book','cyclone'):self.set_turn[name]=turn
+                    x=874 if matched(right) else 811 if matched(center) else 754
+                    return px(x,715),'盖放 · '+name
             if not (label or center or right) and time.monotonic()-self.action_time<1.65:
                 self.state='hand'
                 return None
+            self.selected_trap=None
+            if self.routes and action=='fusion':self.routes.offer=None
+            if self.hand_point is not None:
+                self.rejected_hand.setdefault(name,[]).append(self.hand_point)
+                self.tried.discard(name)
+                self.hand_point=None
             return (.69,.5),'收起卡片'
         if self.state=='phase' and not battle:
             cmd=phase_button(frame,turn,False)
+            if self.goal_preserved and cmd and cmd[1]=='结束回合':
+                logging.info('fusion-goal: unavailable turn=%s 未提供战斗选项，未代点结束',turn)
+                self.goal_preserved=False
+                return None
             if cmd and cmd[1] in ('进入战斗阶段','结束回合'):
                 self.phase_time=time.monotonic()
                 if cmd[1]=='结束回合':self.state='end'
             return cmd
         if battle:
             if self.state=='attack_menu':
+                if self.routes and self.routes.knight.pending:
+                    blade=self.routes.knight
+                    if (self.pending_attacker==blade.lane and self.observed_turn==turn
+                            and blade.arm(frame,reader,turn)):
+                        self.attacked.add(blade.lane)
+                        self.state='attack_target'
+                        self.action_time=time.monotonic()
+                        return px(813,716),f'骑士开路 · 第{blade.issued}击'
+                    if time.monotonic()-self.action_time<.95:return None
+                    blade.pending=False
+                    self.menu_attempts[blade.lane]=2
+                    self.state='battle'
+                    return (.69,.5),'收起未核实骑士攻击菜单'
+                halved=self.bounce and self.attack_power==450
                 if self.bounce:
-                    title=line(frame,reader,(584,232,980,268),.55)
-                    if not re.search('新空间[人侠]大地.?鼠',title):
+                    verified=(_half_mole_menu(frame,reader) if halved else
+                              re.search('新空间[人侠]大地.?鼠',line(frame,reader,(584,232,980,268),.55)))
+                    if not verified:
                         if time.monotonic()-self.action_time<.85:return None
                         self.state='battle'
                         self.menu_attempts[self.pending_attacker]=2
                         self.bounce=False
                         return (.69,.5),'取消未核实的大地鼹鼠攻击'
-                attack=line(frame,reader,(778,736,845,769),.56)
-                if attack!='攻击':
-                    attack=line(frame,reader,(755,732,871,778),.58)
-                point=px(813,716) if attack in ('攻击','直接攻击') else button(['攻击','直接攻击'],(694,718,937,793))
+                if halved:
+                    # A narrow crop may clip 直接攻击 down to 攻击.
+                    attack=line(frame,reader,(755,732,871,778),.80)
+                    point=px(813,716) if attack=='攻击' else None
+                else:
+                    attack=line(frame,reader,(778,736,845,769),.56)
+                    if attack!='攻击':
+                        attack=line(frame,reader,(755,732,871,778),.58)
+                    point=px(813,716) if attack in ('攻击','直接攻击') else button(['攻击','直接攻击'],(694,718,937,793))
                 if point:
+                    # The previous attacker or chain may have changed the board
+                    # between opening this menu and pressing Attack. Re-read the
+                    # shared target and our current ATK rather than reusing damage.
+                    if (self.pending_attacker and not self.bounce and not self.planned_defense
+                            and (self.planned_defender is None or self.planned_defender[1]==425)
+                            and top.startswith('你') and reader is not None):
+                        x,y=self.pending_attacker
+                        shown=line(frame,reader,(x-48,y-12,x+48,y+12),.85)
+                        current=int(shown[3:]) if re.fullmatch(r'ATK[0-9]{1,5}',shown) else self.attack_power
+                        fresh=list(field_stats(frame,reader,True))
+                        _remember_shared_attacks(frame,fresh,self.shared_attack_memory)
+                        if _lost_shared_attack(frame,current,self.planned_defender,fresh,self.shared_attack_memory):
+                            self.state='battle'
+                            self.menu_attempts[self.pending_attacker]=2
+                            return (.69,.5),'收起怪兽菜单 · 共享区攻击不利'
                     if self.pending_attacker:
                         self.attacked.add(self.pending_attacker)
                     self.state='attack_target'
+                    self.action_time=time.monotonic()
                     return point,'发动攻击'
                 if not attack and time.monotonic()-self.action_time<.85:
                     return None
+                if halved:
+                    self.menu_attempts[self.pending_attacker]=2
+                    self.bounce=False
                 self.state='battle'
                 return (.69,.5),'收起怪兽菜单'
             if self.state=='attack_target':
+                # modal() owns the legal target grid, attack replay and
+                # confirmation. During automatic resolution the same ATK is
+                # still visible; clicking it merely opens the enemy's detail.
                 self.state='battle'
-                # “直接攻击” across the board is an animation and needs no click.
-                if phase_visible(frame) or blue_ratio(frame,(500,540,1140,566))>.50:return None
-                # Duel Links auto-targets a lone monster. The legal selection
-                # grid, if any, is handled by modal() on the next frame.
-                if self.pending_attacker and self.auto_target:return None
-                point=button(['确认','确定'],(582,482,1041,685))
-                if point:return point,'确认攻击'
-                enemies=list(field_stats(frame,reader,True))
-                if enemies and (min(enemies)[0]<self.attack_power or self.bounce):
-                    x,y=min(enemies)[1]
-                    return px(x,y+43),'攻击较弱怪兽'
                 return None
             if not phase_visible(frame):
                 cmd=phase_button(frame,turn,True)
@@ -678,25 +2640,77 @@ class Jaden:
                     self.phase_time=time.monotonic()
                     self.state='end'
                 return cmd
-            own=sorted(field_stats(frame,reader),reverse=True)
+            own=list(field_stats(frame,reader))
             if not own and self.empty_checks<2:
                 self.empty_checks+=1
                 return None
+            if (self.routes and self.fusion_type=='knight' and self.observed_turn==turn
+                    and not self.waiting and not self.effect and not self.chain_choice):
+                blade=self.routes.knight
+                attempts=self.menu_attempts.get(blade.lane,0)
+                probe_attack=blade.observe(frame,reader,turn,own,self.attacked,attempts)
+                if probe_attack is not None:
+                    # Never count a verified Knight as direct-attack damage.
+                    own=[unit for unit in own if unit[1]!=blade.lane]
+                if probe_attack:
+                    self.pending_attacker=blade.lane
+                    self.menu_attempts[blade.lane]=attempts+1
+                    self.attack_power=2500
+                    self.bounce=self.auto_target=False
+                    self.planned_defense=bool(blade.issued)
+                    self.planned_defender=(813,329) if blade.issued else (912,425)
+                    self.state='attack_menu'
+                    self.action_time=time.monotonic()
+                    return px(blade.lane[0],blade.lane[1]-47),'核实骑士攻击权限'
+            own=[(p,pos) for p,pos in own if p>0 and pos not in self.attacked
+                 and self.menu_attempts.get(pos,0)<2]
             enemies=list(field_stats(frame,reader,True)) if own else []
-            # Preserve the stronger attacker for a second blocker. With
-            # no visible defenders, lead with maximum direct damage.
-            if enemies:own.sort()
-            own.sort(key=lambda unit:self.menu_attempts.get(unit[1],0))
-            for power,(x,y) in own:
-                if self.menu_attempts.get((x,y),0)>=2:continue
-                if (x,y) in self.attacked or not power:continue
-                # Only probe the 900 ATK card when a lone strong target
-                # would stop our other attackers. Verify its title in-menu.
-                bounce=(power==900 and len(enemies)==1 and enemies[0][0]>=1900)
-                if enemies and min(enemies)[0]>=power and not bounce:continue
+            if enemies:_remember_shared_attacks(frame,enemies,self.shared_attack_memory)
+            main_count,_=board_load(frame) if own else (0,False)
+            unread=max(0,main_count-sum(y==329 for _,(_,y) in enemies))
+            life=opponent_lp(frame,reader) if enemies and reader is not None and not unread else None
+            (removed,damage),move=attack_plan(own,enemies,life)
+            if own and not enemies:
+                attacker=min(own,key=lambda unit:(self.menu_attempts.get(unit[1],0),-unit[0],unit[1]))
+                move=(attacker,None)
+            # Grand Mole can clear the last visible blocker without consuming
+            # a larger monster's strike. Still verify the name in its menu.
+            bounce=False
+            if len(enemies)==1 and enemies[0][0]>=1900:
+                mole=next((unit for unit in sorted(own) if unit[0]==900 and not unread),None)
+                if mole is None:mole=_half_mole(frame,reader,own,enemies)
+                if mole and not (life and damage>=life) and (not removed or sum(p for p,pos in own if pos!=mole[1])>damage):
+                    move=(mole,enemies[0][1])
+                    bounce=True
+                    unread=0  # Normal clear count or the stronger five-zone proof above.
+            if not bounce and not unread and not (life and damage>=life):
+                wall=verified_large_wall(enemies,own)
+                mole=next((unit for unit in own if unit[0]==900),None)
+                if wall and mole:
+                    # Menu opening later must read Grand Mole's name. Ties and
+                    # an unreconciled column never get this targeted exception.
+                    move=(mole,wall[1])
+                    bounce=True
+            self.planned_defense=False
+            if (move is None or not enemies and unread) and own and unread:
+                defense_line=list(enemy_defenders(frame,reader,enemies))
+                safe=[(unit,(p,pos)) for unit in sorted(own) for p,pos in defense_line
+                      if unit[0]>p]
+                if safe:
+                    unit,(_,pos)=safe[0]
+                    move=(unit,pos)
+                    self.planned_defense=True
+            if move and not enemies and unread and not self.planned_defense and move[0][0]<1800:
+                move=None
+            if move and not bounce and not self.planned_defense and _lost_shared_attack(
+                    frame,move[0][0],move[1],enemies,self.shared_attack_memory):
+                move=None
+            if move:
+                (power,(x,y)),self.planned_defender=move
+                self.alt_retry=None
                 self.bounce=bounce
                 self.pending_attacker=(x,y)
-                self.auto_target=len(enemies)<=1
+                self.auto_target=len(enemies)+unread<=1
                 self.menu_attempts[x,y]=self.menu_attempts.get((x,y),0)+1
                 self.action_time=time.monotonic()
                 self.attack_power=power
@@ -709,36 +2723,65 @@ class Jaden:
             phase=phase_button(frame,turn,False)
             if phase:self.state='phase'
             return phase
+        hand=None
+        if self.pending_trap_hand_count is not None:
+            hand=card_matches(frame,True)
+            if not self._settle_break(frame,hand):return None
         if turn>1 and not self.position_checked and frame is not None and reader is not None:
             defenders=list(defensive_attackers(frame,reader))
             if defenders:
-                threat=max((v for v,_ in field_stats(frame,reader,True)),default=0)
+                enemy=list(field_stats(frame,reader,True))
+                own=list(field_stats(frame,reader))
+                enemy_def=list(enemy_defenders(frame,reader,enemy))
+                count,_=board_load(frame)
+                unread=count>sum(y==329 for _,(_,y) in enemy+enemy_def)
                 for power,(x,y) in sorted(defenders,reverse=True):
-                    if power>threat and (x,y) not in self.position_tried:
+                    if (x,y) not in self.position_tried and improves_battle((power,(x,y)),own,enemy,enemy_def,unread):
                         self.position_tried.add((x,y))
                         self.state='position'
+                        self.action_time=time.monotonic()
                         return px(x,y-47),'检查守备怪兽'
             self.position_checked=True
+        goal_ready=(self.goal_live and turn>1 and top=='你行动步骤' and self.state=='scan'
+                    and not self.effect and not self.chain_choice and not self.waiting
+                    and not self.discard and not self.attacked and not self.fusion_pick
+                    and not self.search_retry and not self.pending_attacker
+                    and not (self.contact and len(self.materials)<2)
+                    and not (self.fusion_source and len(self.materials)==1)
+                    and reader is not None and frame is not None and frame.size==(1626,971))
         self.effect=None
         self.chain_choice=None
         self.contact=False
         # Probe Grand Neos only after its fusion, with an opposing monster.
         # The menu title and the effect button must both match before use.
+        if self.fusion_type=='earth' and self.routes and self.routes.veto:self.earth_checked=True
         if self.fusion_type=='earth' and not self.earth_checked and turn>1:
             allies=[pos for power,pos in field_stats(frame,reader) if power==2500]
             if allies:
                 self.earth_checked=True
-                if board_load(frame)[0] or any(field_stats(frame,reader,True)):
-                    x,y=allies[0]
+                x,y=allies[0]
+                shared=(x,425) if y==508 else None
+                if (any(field_stats(frame,reader,True)) or
+                        (board_load(frame)[0] and not _clear_except(frame,shared))):
                     self.state='earth_menu'
                     self.action_time=time.monotonic()
                     return px(x,y-47),'检查大地新宇侠效果'
-        hand=card_matches(frame,True)
+        if hand is None:hand=card_matches(frame,True)
+        def untried_copy(name,point):
+            return all(abs(point[0]-old[0])>.016 for old in self.rejected_hand.get(name,()))
         # The fixed character skill triggers automatically at the start of Main.
         # Neos Fusion restricts further special summons. Normal summon first.
         order=[]
+        large_wall=None
+        if turn>1 and frame is not None and reader is not None and any(name in ('mole','book','instant','fusion','poly') for name,_ in hand):
+            seen=list(field_stats(frame,reader,True))
+            large_wall=verified_large_wall(seen,list(field_stats(frame,reader)))
         if not self.summoned:
-            order.extend([('summon','alias'),('summon','mole')])
+            if large_wall and any(k=='mole' for k,_ in hand):
+                order.append(('summon','mole'))
+            order.append(('summon','alias'))
+            if not large_wall and (turn>1 or not any(k in ('fusion','instant','poly') for k,_ in hand)):
+                order.append(('summon','mole'))
             # Preserve Gardna as discard fuel for Raigeki Break. If it
             # must defend alone, avoid exposing its 600 ATK to a big board.
             names={k for k,_ in hand}-self.tried
@@ -747,30 +2790,96 @@ class Jaden:
                 order.append(('set' if defend else 'summon','gardna'))
         # Miracle Contact can recycle a previous turn's materials. Check its
         # actual activation menu before committing to Neos Fusion's lock.
-        if self.fusion_turn is not None and self.fusion_turn<turn:
-            order.append(('fusion','instant'))
-        order.append(('fusion','fusion'))
-        available={name for name,_ in hand}-self.tried
+        names={name for name,_ in hand}
+        if self.fusion_turn!=turn:
+            if turn>1 or 'neos' in names:
+                order.append(('fusion','instant'))
+            # First turn: don't trade the only likely follow-up for an
+            # uncertain GY Fusion when the deck-to-GY starter is already live.
+            if turn>1 or 'fusion' not in names:
+                order.append(('fusion','poly'))
+            order.append(('fusion','fusion'))
+        observed=[name for name,_ in hand]
+        self.verified_discard_budget=sum(name in ('gardna','alias') for name in observed)
+        available={name for name,point in hand if untried_copy(name,point)}-self.tried
         # Defer Book until the board after summoning is known.
         pending=any(k in available for _,k in order)
-        if 'cyclone' in available or ('book' in available and not pending):
-            support=support_choice(frame,reader,available-{'book'} if pending else available,turn)
+        trap_set=max(self.trap_count,int(getattr(self,'trap_set',False)))
+        book_ready='book' in available and (not pending or large_wall is not None) and len(hand)>trap_set
+        support=None
+        if 'cyclone' in available or book_ready:
+            support=support_choice(frame,reader,available if book_ready else available-{'book'},
+                                   turn,spent=self.attacked)
             if support=='cyclone':order.insert(0,('support',support))
+            elif support and large_wall:
+                order.insert(0,('support',support))
             elif support:order.append(('support',support))
-        if 'trap' in available and len(hand)>=2 and not getattr(self,'trap_set',False):
-            order.append(('set','trap'))
+        order.extend(setup_backrow([k for k,_ in hand],self.tried,trap_set,opening=turn==1,
+                                   save_book=turn>1 and book_ready and not support,
+                                   slots_left=2-self.traps_this_turn-sum(t==turn for k,t in self.set_turn.items() if k!='trap')))
         checked=False
         for action,name in order:
             if name in self.tried:continue
-            point=next((p for k,p in hand if k==name),None)
+            point=next((p for k,p in hand if k==name and untried_copy(k,p)),None)
             if point:
+                # Existing direct-attack preservation has first refusal.
+                # The separate route switch can then bind a verified spell.
+                if action=='fusion' and goal_ready:
+                    try:
+                        from jaden_goal_gate import probe
+                        result,self.goal_sample,reason=probe(frame,reader,turn,name,hand,previous)
+                    except Exception:
+                        logging.exception('fusion-goal: fallback turn=%s 预检不可用，保留原策略',turn)
+                    else:
+                        if result=='preserve':
+                            cmd=phase_button(frame,turn,False)
+                            if cmd and cmd[1]=='打开阶段菜单':
+                                logging.info('fusion-goal: preserve turn=%s spell=%s %s',turn,name,reason)
+                                self.goal_preserved=True
+                                self.state='phase'
+                                return cmd
+                            result,reason='fallback','未见阶段入口'
+                        logging.info('fusion-goal: %s turn=%s spell=%s %s',result,turn,name,reason)
+                        if result=='verify':return None
+                    if self.routes and self.observed_turn==turn:
+                        route=self.routes.inspect(frame,reader,turn,name,hand,available)
+                        if route=='verify':return None
+                        if route=='battle':
+                            cmd=phase_button(frame,turn,False)
+                            if cmd and cmd[1]=='打开阶段菜单':
+                                self.goal_preserved=True
+                                self.state='phase'
+                                logging.info('fusion-route: mole turn=%s 取对象风险，先核鼹鼠开路',turn)
+                                return cmd
+                        elif route!=name and route in available:
+                            point=next(p for k,p in hand if k==route and untried_copy(k,p))
+                            name=route
                 if turn>1 and not checked:
                     checked=True
-                    if name!='cyclone' and can_finish(frame,reader):
+                    if self.fusion_type!='knight' and name!='cyclone' and can_finish(frame,reader):
                         self.state='phase'
                         logging.info('已有足够攻击力，保留手牌进入战斗')
                         return phase_button(frame,turn,False)
+                if action=='fusion':
+                    from jaden_extra import ExtraBoard
+                    self.prefer_earth=False
+                    self.extra_board=ExtraBoard(turn=turn)
+                    if turn>1 and frame is not None and reader is not None:
+                        visible=list(field_stats(frame,reader,True))
+                        allies=tuple(v for v,_ in field_stats(frame,reader))
+                        own=max(allies,default=0)
+                        self.prefer_earth=name!='poly' and (
+                            (len(visible)==1 and visible[0][0]>=max(3200,own))
+                            or verified_large_wall(visible,list(field_stats(frame,reader))) is not None)
+                        back=int(board_load(frame)[1])
+                        self.extra_board=ExtraBoard(turn,tuple(v for v,_ in visible),allies,back,
+                                                    confirmed_attack=bool(visible) and not back)
+                if action=='set' and name=='trap':
+                    self.selected_trap=(observed.count('trap'),_backrow_backs(frame))
+                self.cyclone_ready=action=='support' and name=='cyclone' and enemy_backrow_visible(frame)
+                if action=='support' and name=='cyclone' and not self.cyclone_ready:continue
                 self.target=action,name
+                self.hand_point=point
                 self.state='hand'
                 self.action_time=time.monotonic()
                 self.tried.add(name)
@@ -799,6 +2908,9 @@ class OrbSession:
         self.pending_balance=None
         self.finished=False
         self.practice=False
+        self.maintenance_paused=False
+        self.connection_retry_count=0
+        self.connection_wait_until=0.
 
     def show(self,label):
         if self.status!=label:
@@ -812,7 +2924,8 @@ class OrbSession:
             if self.end_after or self.runner.stop_requested or daily(self.root).get('remaining')==0:
                 self.stage='home'
                 return (.681,.95),'回到主界面'
-            self.turns=Jaden(self.config['deck']['manual_profile'])
+            self.turns=Jaden(self.config['deck']['manual_profile'],production_routes=True)
+            self.turns.observe_deck(frame)
             self.pending_balance=None
             self.stage='match'
             self.pending_outcome=''
@@ -862,6 +2975,15 @@ class OrbSession:
         return (.5,.94),f'本日还可获得 {n} 颗敬意宝珠'
 
     def step(self,frame,r):
+        if not self.practice and self.stage in ('navigate','return'):
+            now=time.monotonic()
+            if now<self.connection_wait_until:return None
+            if visible_connection_retry(frame,r):
+                if self.connection_retry_count>=3:
+                    raise RuntimeError('连接错误连续触发，停止重试')
+                self.connection_retry_count+=1
+                self.connection_wait_until=now+8
+                return px(813,560),'确认连接错误，稍后重试'
         if self.practice and self.stage!='match':
             self.finished=True
             return None
@@ -901,10 +3023,25 @@ class OrbSession:
         if self.stage=='match':
             number=line(frame,r,(973,61,1050,103),.65)
             turn=re.search(r'回合(\d+)',number)
-            if not turn and blue_ratio(frame,(500,540,1140,566))>.58:
-                modal=self.turns.modal(frame,r)
-                if modal is not False:return modal
+            route=getattr(self.turns,'routes',None)
+            secondary=getattr(route,'secondary',None)
+            # Missing OCR must not send a bound fusion page to generic OK.
+            if not turn:
+                from duel_layout_evidence import picker_rails
+                if secondary and secondary.busy:
+                    modal=self.turns.modal(frame,r)
+                    if modal is not False:return modal
+                if secondary and (secondary.armed or secondary.grid_since is not None):
+                    # Guard can latch an exact Extra picker without issuing an
+                    # action. Keep its deadline even if the title also vanishes.
+                    secondary.guard_grid(self.turns,frame,r)
+                    if secondary.grid_since is not None:return None
+                # With the round temporarily unreadable, layout is enough
+                # to stop generic result/OK routing, not to start an action.
+                # An unbound blue floor is not a picker.
+                if picker_rails(frame):return None
             if turn:
+                self.turns.observed_turn=int(turn[1])
                 modal=self.turns.modal(frame,r)
                 if modal is not False:return modal
                 top=line(frame,r,(921,101,1067,127),.65)
@@ -918,15 +3055,17 @@ class OrbSession:
                     return self.turns.step(frame,r,top,int(turn[1]))
                 return None
         if self.stage=='match' and line(frame,r,(760,887,868,946),.6)=='好':
-            result=line(frame,r,(638,452,986,593),.55)
-            if '你赢了' in result or '你输了' in result:
-                return self.finish_match(result,px(813,913))
+            result=verified_duel_outcome(frame,r,line(frame,r,(638,452,986,593),.55))
+            if result:return self.finish_match(result,px(813,913))
         boxes=region(frame,r,(475,196,1154,958))
         text=''.join(b[1] for b in boxes)
         if any(w in text for w in ('购买','充值','兑换','进入商店')):return None
         if self.stage=='match' and ('保存重放' in text or any(k in text for k in ('你赢了','你输了','平局结束'))):
             ok=text_target(boxes,['好'],[.38,.78,.62,.98],frame.size,.67)
-            if ok:return self.finish_match(text,ok)
+            if ok:
+                outcome=verified_duel_outcome(frame,r,text)
+                if outcome:return self.finish_match(outcome,ok)
+                return None  # fade/animation: the replay button alone does not settle a match
         if self.stage=='results':
             if '决斗评价' in text or '敬意宝珠' in text or ('分数' in text and '奖励' in text):
                 self.stage='reward'
@@ -940,6 +3079,7 @@ class OrbSession:
 
     def finish_match(self,text,ok):
         self.pending_outcome=text
+        self.connection_retry_count=0
         if self.practice:
             self.finished=True
             self.show('练习结束 · '+text[:24])
@@ -968,6 +3108,44 @@ class OrbSession:
         if self.stage=='match' and self.status=='对手回合':return 360
         return 150
 
+    def register_action(self,frame,point,label):
+        signature=(label,tuple(round(float(v),3) for v in point),
+                   self.turns.turn if hasattr(self,'turns') else None)
+        passive=label.startswith('跳过')
+        if passive:
+            # Different cards can share a click position on the same turn.
+            # Include the visible panel, not just the command coordinates.
+            box=(605,300,1020,810) if '卡' in label else (966,655,1102,730)
+            panel=frame.crop(box).convert('RGB').resize((8,8))
+            signature+=(bytes(v//48 for v in panel.tobytes()),)
+        self.repeats=self.repeats+1 if signature==self.last_action else 1
+        self.last_action=signature
+        if self.repeats>4:
+            if passive:return False
+            raise RuntimeError('角色对战操作未响应，请检查当前页面')
+        return True
+
+    def pause_for_maintenance(self, frame, reader):
+        from duel_assist import ScreenState, classify_text
+        # A single-line OCR pass avoids a full-frame scan on each duel tick.
+        # Check the exact title band verified from a maintenance capture.
+        text = line(frame,reader,(670,334,972,370),.75)
+        if '维护' in text and '正在维护' not in text:
+            text = reader.text(frame.crop((480,285,1160,660)))
+        if classify_text(text) != ScreenState.MAINTENANCE:
+            if self.maintenance_paused:
+                self.maintenance_paused = False
+                self.start_at = time.monotonic()
+                self.runner.pause_detail = ''
+            return False
+        self.runner.controls.paused = True
+        self.runner.pause_detail = 'game_maintenance'
+        self.show('游戏正在维护，进度已保留；维护结束后点击继续')
+        if not self.maintenance_paused:
+            self.runner.persist_session(force=True)
+        self.maintenance_paused = True
+        return True
+
     def run(self):
         from duel_assist import find_game_window, GameWindow, InputController, ScreenGrabber, OCRReader
         runner=self.runner
@@ -990,6 +3168,8 @@ class OrbSession:
             frame=grab.grab()
             reader.begin_frame()
             if frame.size!=(1626,971):raise RuntimeError('请先将游戏窗口设为 16:9')
+            if self.pause_for_maintenance(frame,reader):
+                continue
             if self.practice and not getattr(self,'verified_npc',False):
                 npc=line(frame,reader,(977,144,1077,189),.55)
                 if '自动' not in npc and time.monotonic()-self.start_at<30:
@@ -1004,13 +3184,11 @@ class OrbSession:
             if runner.controls.quit_requested or runner.controls.paused:continue
             if cmd:
                 point,label=cmd
-                # A new chain window may request the same response several
-                # times. Count only consecutive attempts on the same screen.
-                signature=(label,tuple(round(float(x),3) for x in point),
-                           self.turns.turn if hasattr(self,'turns') else None)
-                self.repeats=self.repeats+1 if signature==self.last_action else 1
-                if self.repeats>4:raise RuntimeError('角色对战操作未响应，请检查当前页面')
-                self.last_action=signature
+                if not self.register_action(frame,point,label):
+                    if time.monotonic()-self.start_at>self.idle_limit():
+                        raise RuntimeError('角色对战展示长时间未变化，请检查游戏')
+                    time.sleep(.2)
+                    continue
                 if label=='向下查找角色对战':controls.scroll(point,-4,label)
                 else:controls.click(point,label)
                 logging.info('出牌 %s %s',label,point)
@@ -1024,8 +3202,12 @@ class OrbSession:
             elif time.monotonic()-self.start_at > self.idle_limit():
                 raise RuntimeError('未能核实今日剩余额度，请检查结算页' if self.stage=='reward' else '角色对战页面长时间未变化，请检查游戏')
             else:
-                if self.stage=='match' and self.last_action and self.last_action[0]=='不追加连锁' and blue_ratio(frame,(500,540,1140,566))<.45:
-                    self.last_action=None
+                if self.stage=='match' and self.last_action and self.last_action[0]=='不追加连锁':
+                    from duel_layout_evidence import picker_rails
+                    if (not picker_rails(frame)
+                            and '连锁' not in line(frame,reader,(482,526,912,575),.75)
+                            and line(frame,reader,(745,881,883,927),.78)!='发动效果'):
+                        self.last_action=None
                 time.sleep(.10 if self.stage=='match' else .32)
             runner.persist_session()
         return False
