@@ -2431,6 +2431,53 @@ class Jaden:
         if ready and not self._same_panel_pick(frame,reader,kind):return None
         return title,ok
 
+    def _blocked_defense_replay(self,frame,reader):
+        """Veto only our already-declared attack after a fresh defense summon."""
+        if (frame is None or frame.size!=(1626,971) or reader is None
+                or not self.turn or self.turn!=self.observed_turn
+                or self.state not in ('scan','attack_target','battle')
+                or self.waiting or self.panel_pick or self.effect or self.chain_choice or self.discard
+                or self.bounce or self.attack_power<=900 or not self.pending_attacker
+                or self.pending_attacker not in self.attacked):return False
+        x,y=self.pending_attacker
+        power=self.attack_power
+        if (line(frame,reader,(973,61,1050,103),.90)!=f'回合{self.turn}'
+                or line(frame,reader,(921,101,1067,127),.90)!='你战斗步骤'
+                or line(frame,reader,(645,463,980,502),.90)!='发生倒回。要继续攻击吗?'
+                or line(frame,reader,(662,523,750,575),.90)!='取消'
+                or line(frame,reader,(x-48,y-12,x+48,y+12),.90)!=f'ATK{power}'
+                or line(frame,reader,(1270,814,1309,836),.90)!='对手'):return False
+        # Only the bottom history row. A scrolled or older summon is not a
+        # reason to give up a direct attack after the last monster has left.
+        latest=line(frame,reader,(1325,805,1593,841),.90)
+        if not re.fullmatch(r'以(?:面朝上)?守备状态(?:状态)?(?:融合|特殊|同调|超量)召唤\[[^][]+\]',latest):
+            return False
+        defenders=list(enemy_defenders(frame,reader,()))
+        if defenders:
+            return all(value>=power and line(frame,reader,(u-47,v+10,u+47,v+30),.90)
+                       in (f'DEF{value}',f'DEF-{value}') for value,(u,v) in defenders)
+
+        # A very narrow exception: Cyberload replaced both main monsters
+        # with a defense-position Twin. 2800 is its exposed ATK, NOT its DEF.
+        # Never infer a DEF value or apply this veto to a stronger attacker.
+        if (power!=1900 or y!=607 or self.planned_defender not in ((714,329),(813,329))
+                or latest not in ('以守备状态状态融合召唤[电子双头龙]','以守备状态融合召唤[电子双头龙]')
+                or line(frame,reader,(x-47,616,x+45,641),.90)!='1300'
+                or line(frame,reader,(1252,469,1296,499),.90)!='攻击'
+                or line(frame,reader,(1188,520,1220,539),.90)!='对手'
+                or line(frame,reader,(1243,510,1487,541),.90)!='发动[电子负载结合]'
+                or line(frame,reader,(1329,614,1500,646),.90)!='将[原始电子龙]移回卡组'
+                or line(frame,reader,(1325,705,1499,739),.90)!='将[电子龙核]移回卡组'
+                or line(frame,reader,(664,407,764,426),.90)!='2800'
+                or line(frame,reader,(866,407,962,426),.75)):return False
+        header=np.asarray(frame.crop((667,435,759,450)),dtype=np.int16)
+        if (np.abs(header-(17,34,51)).max(axis=2)<16).mean()<.96:return False
+        # The replay shade leaves ~42% brightness. Check the actual main
+        # lane outlines and interiors; failure to read an ATK isn't vacancy.
+        from jaden_lane_evidence import empty_at
+        exposed=frame.point(lambda channel:min(255,channel*2.38))
+        return all(empty_at(exposed,u,334) for u in (714,813,912))
+
     def modal(self,frame,reader):
         secondary=self.routes.secondary if self.routes else None
         if secondary and secondary.busy:
@@ -2473,7 +2520,9 @@ class Jaden:
                         self.bounce=False
                         return self._cancel_panel('倒回取消攻击',px(706,548))
                     enemies=list(field_stats(frame,reader,True))
-                    if enemies and min(enemies)[0]>=getattr(self,'attack_power',0) and not getattr(self,'bounce',False):
+                    if ((enemies and min(enemies)[0]>=getattr(self,'attack_power',0)
+                            and not getattr(self,'bounce',False))
+                            or (not enemies and self._blocked_defense_replay(frame,reader))):
                         self.state='battle'
                         return self._cancel_panel('倒回取消攻击',px(706,548))
                     self.state='attack_target'
