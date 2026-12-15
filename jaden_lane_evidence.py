@@ -54,7 +54,7 @@ def _unobstructed(core):
     return (dx > 72).mean() < .10 and (dx == 0).mean() < .40
 
 
-def empty_at(frame, x, top):
+def empty_at(frame, x, top, *, placement=False):
     """Both perimeter and interior must agree; never infer from missing OCR."""
     pose = _LAYOUT.get((x, top))
     if (pose is None or getattr(frame, 'mode', None) != 'RGB'
@@ -96,4 +96,57 @@ def empty_at(frame, x, top):
     elif (present.mean(0).min() < .78 or present[:18].mean(0).min() < .66
           or present[-18:].mean(0).min() < .66):
         return False
-    return bool(_unobstructed(tile[22:h-22, cols]))
+    core = tile[22:h-22, cols]
+    if _unobstructed(core):
+        return True
+    # The crossing's white stripes can exceed the normal bright-core veto.
+    # Never relax strategic vacancy. Only admit this achromatic, two-tone
+    # floor to a second, independent check that a NEW outline appeared.
+    return bool(placement and top == 521 and core.min() > 75
+                and (core.max(2)-core.min(2)).max() < 30
+                and .10 < (core.min(2) > 231).mean() < .30
+                and (core.max(2) < 155).mean() > .35
+                and (np.abs(np.diff(core, axis=1)).max(2) > 72).mean() < .06)
+
+
+def _slot_tile(frame, x, top):
+    high, low, *_ = _LAYOUT[x, top]
+    return np.asarray(frame.crop((x-48, high-9, x+48, low+10)), dtype=np.int16)
+
+
+def vacant_tiles(frame, top):
+    """Own main zones only. Never include a shared, covered or unknown slot."""
+    xs = (714, 813, 912) if top == 521 else (704, 813, 922)
+    return {x: _slot_tile(frame, x, top) for x in xs if empty_at(frame, x, top, placement=True)}
+
+
+def lit_vacancy(frame, x, top, before):
+    """Look for added yellow light at the four original edges, not mat hue."""
+    if top not in (521, 635) or (x, top) not in _LAYOUT or frame.size != (1626, 971):
+        return False
+    now = _slot_tile(frame, x, top)
+    if now.shape != before.shape:
+        return False
+    delta = now-before
+    core = now[21:-21, 33:63]
+    if np.abs(delta[21:-21, 33:63]).mean() > 3 or core.mean(2).std() < 10:
+        return False
+    dr, dg, db = delta.transpose(2, 0, 1)
+    gain = np.maximum(dr, dg)
+    glow = (gain > 15) & (gain-db > 9) & (np.minimum(dr, dg) >= -3)
+    # A weak top edge may be just three rows. In that case still require
+    # the entire lower edge, both projected rails AND a bright yellow ridge.
+    for middle, minimum in ((9, 3), (len(now)-10, 7)):
+        cap = glow[middle-8:middle+9, 28:68]
+        if (cap.mean(1) > .68).sum() < minimum:
+            return False
+    _, _, l0, l1, r0, r1 = _LAYOUT[x, top]
+    rows = np.arange(18, len(now)-18)[:, None, None]
+    rails = np.linspace((l0, r0), (l1, r1), len(rows)).round().astype(np.intp)
+    ix = rails[:, :, None]+(48-x)+np.arange(-8, 9)
+    if (glow[rows, ix].sum(2).min(1) >= 8).mean() < .90:
+        return False
+    r, g, b = now.transpose(2, 0, 1)
+    ridge = (r > 216) & (g > 206) & (r-b > 11)
+    return bool(ridge[rows, ix].sum(2).min(1).mean() > 7
+                and now[rows, ix].std(axis=(0, 1, 2)).min() > 10)

@@ -640,6 +640,23 @@ def _neos_floor(frame,x,y):
     return np.asarray(frame.crop((x-18,y-35,x+18,y+35)),dtype=np.int16)
 
 
+def _raised_portrait(frame,name,point):
+    # Same card, same column and a genuine rise after its command.
+    matches=[key for key,(u,v) in card_matches(frame,True)
+             if abs(u-point[0])*1626<=10 and 8<=(point[1]-v)*971<=26]
+    if matches or name!='gardna':return matches==[name]
+    # On a five-card fan only the enlarged left strip of Gardna is exposed.
+    # Limit this re-read to the already bound card, not the hand matcher.
+    import cv2
+    from jaden_features import FEATURES
+    x,y=round(point[0]*1626),round(point[1]*971)
+    view=cv2.GaussianBlur(np.asarray(frame.crop((x-38,y-60,x+38,y+27))),(7,7),2)
+    art=cv2.resize(np.asarray(FEATURES[name],np.uint8),(89,89),interpolation=cv2.INTER_CUBIC)
+    scores=cv2.matchTemplate(view,art[12:-12,4:39],cv2.TM_CCOEFF_NORMED)
+    _,score,_,(u,v)=cv2.minMaxLoc(scores)
+    return score>=.75 and abs(u-23)<=10 and 8<=28-v<=26
+
+
 def _neos_rear(frame):
     return {x:_neos_floor(frame,x,680) for x in (709,813,917)}
 
@@ -1697,6 +1714,7 @@ class Jaden:
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
+        self.open_zones=self.landing=self.neos_front=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.interrupt_aliases=()
@@ -1745,6 +1763,7 @@ class Jaden:
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
+        self.open_zones=self.landing=self.neos_front=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.attacked.clear()
@@ -1803,6 +1822,68 @@ class Jaden:
                 self.action_time=time.monotonic()
                 return pos,'改选检索 · 新宇结合'
         return False
+
+    def _remember_zones(self,frame,reader):
+        self.open_zones=self.landing=self.neos_front=None
+        if (self.target not in (('set','gardna'),('set','book'),('fusion','instant'),('fusion','fusion'),
+                                ('summon','alias'),('summon','mole'),('summon','gardna'))
+                or self.observed_turn!=self.turn or reader is None
+                or getattr(frame,'size',None)!=(1626,971)):return
+        from jaden_lane_evidence import vacant_tiles
+        monster=self.target[1] in ('alias','mole','gardna')
+        front=vacant_tiles(frame,521) if monster or self.target==('fusion','fusion') else {}
+        rear={} if monster else vacant_tiles(frame,635)
+        if front or rear:
+            self.open_zones=(self.turn,self.target,self.hand_point,front,rear)
+
+    def _arm_landing(self,frame,reader):
+        if not self.open_zones or self.open_zones[:3]!=(self.turn,self.target,self.hand_point):return
+        if (not 0<=time.monotonic()-self.action_time<=8 or self.observed_turn!=self.turn
+                or (self.neos_floor and self.neos_floor[4])):return  # dedicated dark pair proof
+        action,name=self.target
+        labels={'fusion':('新宇结合',),'instant':('奇迹接触',),'book':('月之书',)}
+        label=line(frame,reader,(25,550,352,588),.90)
+        button=(844,733,928,778) if action=='set' else (683,732,813,778)
+        expected={'set':'放置','summon':'通常召唤','fusion':'发动效果'}[action]
+        end=858 if name in ('alias','mole') else 728
+        if (label in labels.get(name,_FUSION_NAMES.get(name,()))
+                and line(frame,reader,(584,232,end,268),.90)==label
+                and line(frame,reader,button,.90)==expected):
+            self.landing=(name,label,time.monotonic())
+
+    def _lit_landing(self,frame,reader):
+        if not self.landing or not self.open_zones:return False
+        turn,target,point,front,rear=self.open_zones
+        name,label,sent=self.landing
+        if (self.turn!=turn or self.observed_turn!=turn or self.target!=target or self.hand_point!=point
+                or self.state!='scan' or self.waiting or self.effect or self.chain_choice or self.discard
+                or self.fusion_pick or self.pending_trap_hand_count is not None or self.panel_pick
+                or not 0<=time.monotonic()-sent<=15):
+            self.landing=None
+            return False
+        if getattr(frame,'size',None)!=(1626,971) or large_card(frame):return False
+        monster=name in ('alias','mole','gardna','brave')
+        top=521 if monster else 635
+        tiles=front if monster else rear
+        from jaden_lane_evidence import lit_vacancy
+        xs=(912,813,714) if monster else (813,704,922)
+        slot=next((x for x in xs if x in tiles and lit_vacancy(frame,x,top,tiles[x])),None)
+        if slot is None:return False
+        if name=='brave' and (self.fusion_type!='brave' or self.materials!=['neos','mole']):return False
+        if target[0]=='fusion':
+            if (self.fusion_source!=target[1] or self.contact!=(target[1]=='instant')
+                    or (target[1]=='fusion' and self.fusion_turn!=turn)
+                    or (name!='brave' and (self.fusion_type or self.materials))):return False
+        elif monster and not self.summoned:return False
+        elif name=='book' and not self.pending_set_slot:return False
+        title=(650,307,970,337) if name in ('alias','mole','brave','book') else (715,307,920,339)
+        if (line(frame,reader,title,.90)!=f'选择“{label}”的状态。'
+                or line(frame,reader,(25,550,352,588),.90)!=label
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+                or (name!='brave' and not _raised_portrait(frame,name,point))):return None
+        x=709 if slot<813 else 917 if slot>813 else 813
+        return px(x,566 if monster else 680),'选择高亮空位'
 
     def _bright_set_placement(self,frame,reader):
         # Only the exact Set command can arm this fallback. Never use it for
@@ -2695,6 +2776,13 @@ class Jaden:
                 if blue_ratio(frame,(718,609,907,650))>.6:
                     self.state='scan'
                     self.position_checked=False
+                    if (self.neos_front and self.target==('fusion','fusion') and self.fusion_source=='fusion'
+                            and self.fusion_type=='brave' and self.materials==['neos','mole']
+                            and not self.waiting and not self.fusion_pick):
+                        label=line(frame,reader,(25,550,352,588),.90)
+                        if label in _FUSION_NAMES['brave']:
+                            self.open_zones,self.neos_front=self.neos_front,None
+                            self.landing=('brave',label,time.monotonic())
                     if (self.neos_floor and self.fusion_source=='fusion' and self.fusion_type=='brave'
                             and self.materials==['neos','gardna'] and not self.waiting and not self.fusion_pick
                             and line(frame,reader,(25,550,352,588),.90) in _FUSION_NAMES['brave']):
@@ -2702,6 +2790,14 @@ class Jaden:
                     return px(813,631),'确认攻击表示'
                 return px(705,484),'选择攻击表示'
             zone=placement(frame,reader)
+            # A straight pair alone must not win on a corrupted wide title.
+            # The command-bound re-read uses the narrower, exact title.
+            if zone and self.landing:
+                wide=line(frame,reader,(625,300,1000,339),.55)
+                expected=680 if self.landing[0] in ('book','instant','fusion') else 566
+                if (zone[0][1]!=px(813,expected)[1] or wide.startswith('#')
+                        or (self.landing[0]=='brave' and wide!=f'选择“{self.landing[1]}”的状态。')):
+                    zone=False
             # A stray pair of vertical gold lines can win the generic scan.
             # Until a fusion monster is picked, this spell cannot land there.
             # A bound dark pair must also veto spurious lines on the centre back.
@@ -2710,9 +2806,13 @@ class Jaden:
                     and self.target==('fusion','fusion')
                     and (zone[0][1]!=px(813,680)[1] or self.neos_floor[4])):
                 zone=False
+            if zone is False:zone=self._lit_landing(frame,reader)
             if zone is False:zone=self._bright_set_placement(frame,reader)
             if zone is False:zone=self._bound_neos_slot(frame,reader)
             if zone:
+                if self.landing and self.landing[0]=='fusion' and zone[0][1]==px(813,680)[1]:
+                    self.neos_front=self.open_zones
+                self.open_zones=self.landing=None
                 if self.pending_neos_slot and self.pending_neos_slot[0]=='brave':self.neos_floor=None
                 self.pending_set_slot=self.pending_neos_slot=None
             if zone and self.pending_trap_hand_count is not None and zone[0][1]==px(813,680)[1]:
@@ -3379,6 +3479,7 @@ class Jaden:
             self.state='scan'
             if action=='summon' and '召唤' in label and '上级' not in label:
                 self.summoned=True
+                self._arm_landing(frame,reader)
                 return px(754,715),'通常召唤 · '+name
             if action=='fusion' and name in ('instant','poly') and self.fusion_turn!=turn and '发动' in label:
                 # The international client uses 奇迹结合 for Miracle Fusion (CID 6432).
@@ -3403,6 +3504,7 @@ class Jaden:
                     self.contact=name=='instant'
                     self.fusion_source=name
                     self.earth_checked=False
+                    self._arm_landing(frame,reader)
                     if self.routes:self.routes.activate(turn,name)
                     return px(754,715),'发动'+expected
             if action=='fusion' and name=='fusion' and self.fusion_turn!=turn and '发动' in label and ('新宇结合' in title or '新宇融合' in title):
@@ -3417,6 +3519,7 @@ class Jaden:
                         and line(frame,reader,(584,232,728,268),.90)=='新宇结合'):
                     self.pending_neos_slot=('spell',time.monotonic())
                 else:self.neos_floor=self.pending_neos_slot=None
+                self._arm_landing(frame,reader)
                 if self.routes:self.routes.activate(turn,name)
                 return px(754,715),'发动新宇结合'
             if (action=='support' and '发动' in label and named_quick_spell(name,title)
@@ -3467,6 +3570,7 @@ class Jaden:
                     if self.hand_point and name in ('book','cyclone','trap'):
                         self.pending_set_slot=(turn,name,self.hand_point,_backrow_backs(frame),time.monotonic())
                     x=874 if matched(right) else 811 if matched(center) else 754
+                    if x==874:self._arm_landing(frame,reader)
                     return px(x,715),'盖放 · '+name
             if not (label or center or right) and time.monotonic()-self.action_time<1.65:
                 self.state='hand'
@@ -3817,6 +3921,7 @@ class Jaden:
                 if action=='support' and name=='cyclone' and not self.cyclone_ready:continue
                 self.target=action,name
                 self.hand_point=point
+                self._remember_zones(frame,reader)
                 self.gardna_finish=None
                 self.neos_floor=self.pending_neos_slot=None
                 if (self.target==('fusion','fusion') and turn>1 and self.observed_turn==turn
