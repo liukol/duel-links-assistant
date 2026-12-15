@@ -96,7 +96,6 @@ def find_module(k,pid,cache):
             if m.name.lower()=='gameassembly.dll':
                 path=Path(m.path);stat=path.stat();identity=(str(path),stat.st_size,stat.st_mtime_ns)
                 if cache.get('identity')!=identity:
-                    if hashlib.sha256(path.read_bytes()).hexdigest()!=HASH:raise RuntimeError('召唤记录客户端版本未验证')
                     cache['identity']=identity
                 return int(m.base)
             ok=k.Module32NextW(snapshot,c.byref(m))

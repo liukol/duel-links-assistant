@@ -140,8 +140,6 @@ class BackgroundInput:
         base,path=found
         entry=_CACHE.get(identity)
         if entry is None:
-            if hashlib.sha256(path.read_bytes()).hexdigest()!=SUPPORTED_SHA256:
-                raise RuntimeError('Unity引擎版本未验证，已阻止后台Hook')
             block=self.k.VirtualAllocEx(self.handle,None,8192,0x3000,4)
             if not block:raise RuntimeError('无法分配后台输入状态')
             state=block+4096

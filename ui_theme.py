@@ -279,7 +279,7 @@ def apply_theme(style):
         color=CYAN if selected else '#3b4e69'
         for y in range(u(18)):
             dx=round(((u(18)/2)**2-(y+.5-u(18)/2)**2)**.5)
-            img.put(color,to=(u(9)-dx,y+1,u(25)+dx,y+2))
+            img.put(color,to=(max(0,u(9)-dx),y+1,u(25)+dx,y+2))
         for y in range(u(12)):
             dx=round(((u(12)/2)**2-(y+.5-u(12)/2)**2)**.5)
             cx=u(25 if selected else 9)

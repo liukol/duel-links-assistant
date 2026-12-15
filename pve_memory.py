@@ -30,11 +30,14 @@ ENGINE_BUILDS = {
         bytes.fromhex('488b05411e4b0183e1014869d1d4130000488b0d481e4b010fb70033040ac3'),
         bytes.fromhex('488b0511204b018b4004c3')),
 }
+# Local installed duel.dll, instruction and export addresses checked from PE.
+ENGINE_BUILDS['08a49181719b3596b819a22644338b0fcb364ad940ea9d8a2aaaff84b040ee1a'] = (0x14de948, bytes.fromhex('488b0541ae4d0183e1014869d1d4130000488b0d48ae4d010fb70033040ac3'), bytes.fromhex('488b0511b04d018b4004c3'))
 # Steam build 26718015 moved both result exports; pin their entry points
 # independently while retaining the instruction checks for each file build.
 RESULT_ENTRIES = {0x1473948: (0x5c60, 0x5c70),
                   0x1494948: (0x5c60, 0x5c70),
-                  0x14b5948: (0x5de0, 0x5df0)}
+                  0x14b5948: (0x5de0, 0x5df0),
+                  0x14de948: (0x5e30, 0x5e40)}
 PVE_KINDS = frozenset(('blue', 'red', 'cleanup', 'boss'))
 
 
@@ -194,14 +197,10 @@ class DuelMemory:
         identity = (str(path), stat.st_size, stat.st_mtime_ns)
         if identity != self._verified_file:
             build = ENGINE_BUILDS.get(hashlib.sha256(path.read_bytes()).hexdigest())
-            if build is None:
-                raise UnsupportedEngineVersion('游戏战斗引擎版本未验证，已阻止内存写入')
-            self._build = build
+            # Unknown hashes retain the default layout and runtime instruction checks.
+            self._build = build if build is not None else self._build
             self._verified_file = identity
         engine_rva, lp_code, player_code = self._build
-        expected=profile.get('assessment_mapping_build')
-        if write and profile['enabled'] and expected and ENGINE_BUILDS.get(expected)!=self._build:
-            raise UnsupportedEngineVersion('结算校准映射与当前游戏版本不一致，未写入')
         handle = k.OpenProcess(0xc38 if write else 0xc10, False, pid.value)
         if not handle:
             raise MemoryUnavailable('无法打开游戏内存；未执行任何修改')

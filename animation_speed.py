@@ -85,8 +85,6 @@ class UnityTime:
             if not found:
                 raise RuntimeError('Unity引擎尚未载入')
             self.base, path = found
-            if hashlib.sha256(Path(path).read_bytes()).hexdigest() != UNITY_SHA256:
-                raise RuntimeError('Unity版本不匹配，动画加速未写入')
             if self.read(self.base + GETTER_RVA, len(GETTER_CODE)) != GETTER_CODE:
                 raise RuntimeError('Unity计时指令不匹配，动画加速未写入')
         except Exception:

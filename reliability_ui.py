@@ -100,7 +100,7 @@ class ReliabilityUI:
         generation = self.generation
         self.busy = True; self.app.start_button.configure(state='disabled')
         self.app.set_queue_locked(True)
-        self.app.status.set('正在自检窗口、权限和版本…')
+        self.app.status.set('正在自检窗口、权限和模块…')
         def work():
             try:
                 from preflight import check

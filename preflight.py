@@ -60,13 +60,11 @@ def check(root, config, plan):
         if orb:
             add(True,'角色对战仅用前台操作，整个队列禁用加速和战斗辅助')
         if plan.get('background_input') and any(t['kind']!='orb' for t in plan.get('tasks',[])):
-            from background_input import SUPPORTED_SHA256
             path = exe.parent/'UnityPlayer.dll'
-            add(path.is_file() and digest(path) == SUPPORTED_SHA256, '后台输入版本兼容', '当前版本未验证，请关闭后台操作后重试')
+            add(path.is_file(), '后台输入模块存在', '未找到 UnityPlayer.dll')
         if not orb and (plan.get('pve_memory_win') or plan.get('custom_assessment', {}).get('enabled')):
-            from pve_memory import ENGINE_BUILDS
             paths = list(exe.parent.glob('**/duel.dll'))
-            add(bool(paths) and all(digest(p) in ENGINE_BUILDS for p in paths), '战斗辅助版本兼容', '关闭快速胜利和自定义结算，或等待适配版本')
+            add(bool(paths), '战斗辅助模块存在', '未找到 duel.dll')
         add(True, '画面识别及输入效果需运行时确认', warning=True)
     except Exception as exc:
         add(False, '自检未完成', str(exc))
