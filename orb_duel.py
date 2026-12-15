@@ -788,6 +788,61 @@ _BREAK_THREATS=(('嵌合狂暴龙','嵌合狂暴龍','嵌合暴走龙','嵌合�
                 ('青眼双爆裂龙','青眼雙爆裂龍'))
 
 
+class _DelayedBreakSet:
+    """Observe an already issued Set after its existing short hold releases."""
+    _NAME='放置[雷破]'
+    _TAIL=(1242,806,1373,840)
+    _FRESH=(1243,811,1355,838)
+    _OWNER=(1188,804,1216,828)
+
+    @classmethod
+    def remember(cls,frame,reader,turn,count,before):
+        if (frame is None or frame.size!=(1626,971) or reader is None
+                or count not in (1,2)
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or any(line(frame,reader,box,.80)==cls._NAME for box in (cls._TAIL,cls._FRESH))):
+            return None
+        return cls(frame,turn,count,before)
+
+    def __init__(self,frame,turn,count,before):
+        self.turn,self.count,self.before=turn,count,frozenset(before)
+        self.sent=time.monotonic()
+        self.tail=np.asarray(frame.crop(self._TAIL),dtype=np.int16)
+        self.seen=False
+
+    def check(self,frame,reader,top):
+        """False: contradiction. None: no receipt yet. int: real new lane."""
+        if (not top.startswith('你') or frame is None or frame.size!=(1626,971)
+                or reader is None or not phase_visible(frame) or large_card(frame)
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{self.turn}'
+                or line(frame,reader,(921,101,1067,127),.90) not in ('你行动步骤','你战斗步骤')):
+            return None
+        tail=line(frame,reader,self._TAIL,.85)
+        wide=line(frame,reader,(1243,808,1497,842),.85)
+        own=line(frame,reader,self._OWNER,.95)=='你'
+        if re.fullmatch(r'放置\[[^]]+\]',wide) and wide not in (self._NAME,'放置[死灵守卫者]'):
+            return False
+        if not own:return None
+        direct=(tail==self._NAME and line(frame,reader,self._FRESH,.88)==self._NAME
+                and np.abs(self.tail-np.asarray(frame.crop(self._TAIL),dtype=np.int16)).mean()>5)
+        # A known MONSTER set cannot consume a new back-row slot. Allow
+        # the same positively seen Break row to advance by exactly one.
+        after_gardna=(self.seen and tail=='放置[死灵守卫者]'
+                      and line(frame,reader,(1188,708,1216,733),.95)=='你'
+                      and line(frame,reader,(1243,713,1355,743),.95)==self._NAME
+                      and line(frame,reader,(1247,714,1350,741),.90)==self._NAME)
+        if not (direct or after_gardna):return None
+        hand=card_matches(frame,True)
+        if not hand or sum(k=='trap' for k,_ in hand)!=self.count-1:return None
+        if direct:self.seen=True
+        backs=_backrow_backs(frame)
+        new=backs-self.before
+        if len(new)>1:return False
+        if len(new)==1 and self.before.issubset(backs):return new.pop()
+        return None
+
+
 def break_summon_threat(text):
     text=compact(text)
     if not text.startswith('对手') or '特殊召唤' not in text or '无效' in text:
@@ -1816,6 +1871,7 @@ class Jaden:
         self.trap_count=0
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
+        self.delayed_break_set=None
         self.pending_set_slot=None
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
         self.knight_floor=None
@@ -1873,6 +1929,7 @@ class Jaden:
         self.closed_contact=None
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
+        self.delayed_break_set=None
         self.pending_set_slot=None
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
         self.knight_floor=None
@@ -2135,12 +2192,8 @@ class Jaden:
                 bright=tile.min(axis=2)>220
                 confirmed=bright.mean()>.50 and bright[-18:].mean()>.93
         if confirmed:
-            self.trap_count=min(2,self.trap_count+1)
-            self.trap_set=True
-            self.traps_this_turn+=1
-            self.set_turn['trap']=self.turn
-            self.tried.discard('trap')
-            logging.info('雷破盖放已核实 · 本回合第 %d 张',self.traps_this_turn)
+            self.delayed_break_set=None
+            self._credit_break_set()
         elif self.trap_checks<2:
             self.trap_checks+=1
             return False
@@ -2149,6 +2202,33 @@ class Jaden:
             logging.info('雷破盖放未核实 · 不记账，不重复尝试')
         self.pending_trap_hand_count=None
         return True
+
+    def _credit_break_set(self,late_lane=None):
+        self.trap_count=min(2,self.trap_count+1)
+        self.trap_set=True
+        self.traps_this_turn+=1
+        self.set_turn['trap']=self.turn
+        if late_lane is None:
+            self.tried.discard('trap')
+            logging.info('雷破盖放已核实 · 本回合第 %d 张',self.traps_this_turn)
+        else:
+            # The old short hold released already. Credit the proven card,
+            # but never re-open the action or authorize a retry.
+            logging.info('雷破盖放延迟核实 · 本回合第 %d 张 槽 %d',self.traps_this_turn,late_lane)
+
+    def _observe_delayed_break(self,frame,reader,top,turn):
+        saved=self.delayed_break_set
+        if saved is None:return
+        if (turn!=self.turn or self.observed_turn!=turn or saved.turn!=turn
+                or not 0<=time.monotonic()-saved.sent<=8 or self.trap_count>=2):
+            self.delayed_break_set=None
+            return
+        lane=saved.check(frame,reader,top)
+        if lane is False or (lane is not None and self.trap_zone not in (None,lane)):
+            self.delayed_break_set=None
+        elif lane is not None and self.pending_trap_hand_count is None:
+            self.delayed_break_set=None
+            self._credit_break_set(lane)
 
     def _cancel_panel(self,label,point=None):
         # Retain proof while waiting for the next frame, never after the
@@ -3275,6 +3355,8 @@ class Jaden:
                      self.observed_turn,pick[0])
 
     def modal(self,frame,reader):
+        if self.delayed_break_set and self.delayed_break_set.turn!=self.observed_turn:
+            self.delayed_break_set=None
         if ((self.chain_context=='lethal_attack' or self.disruption_context=='lethal_attack')
                 and self.turn and self.observed_turn and self.observed_turn>self.turn+1
                 and line(frame,reader,(973,61,1050,103),.90)==f'回合{self.observed_turn}'):
@@ -4046,6 +4128,7 @@ class Jaden:
 
     def step(self,frame,reader,top,turn):
         if self.turn!=turn:self.begin(turn)
+        if self.delayed_break_set:self._observe_delayed_break(frame,reader,top,turn)
         closed,self.closed_contact=self.closed_contact,None
         previous,self.goal_sample=self.goal_sample,None
         prev_direct,self.direct_clear_sample=self.direct_clear_sample,None
@@ -4255,7 +4338,11 @@ class Jaden:
                         self.selected_trap=None
                         self.trap_zone=None
                         self.trap_checks=0
-                    if name in ('book','cyclone'):self.set_turn[name]=turn
+                        self.delayed_break_set=_DelayedBreakSet.remember(
+                            frame,reader,turn,self.pending_trap_hand_count,self.trap_before)
+                    if name in ('book','cyclone'):
+                        self.delayed_break_set=None
+                        self.set_turn[name]=turn
                     if self.hand_point and name in ('book','cyclone','trap'):
                         self.pending_set_slot=(turn,name,self.hand_point,_backrow_backs(frame),time.monotonic())
                     x=874 if matched(right) else 811 if matched(center) else 754
