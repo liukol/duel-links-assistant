@@ -99,6 +99,52 @@ def battle_offered(frame,reader,turn):
     return ui.line(menu,reader,(55,102,174,149),.90)=='战斗'
 
 
+def clear_direct_key(frame,reader,turn,spell):
+    """A narrow pre-battle sighting, not a promise against a hidden response."""
+    import jaden_route_vision as v
+    import orb_duel as ui
+    from jaden_shadow_replay import _identity, _transition, board_exposed
+    if (spell not in ('instant','fusion') or turn<=1 or not v.turn_ok(frame,reader,turn)
+            or ui.large_card(frame) or not board_exposed(frame,.58) or _transition(frame)):
+        return None
+    # The sloped LP banner leaked a dot. Do not repair a conflicting digit
+    # or change the normal LP reader: both smaller crops must read all four.
+    if ui.opponent_lp(frame,reader) is not None:return None
+    panel=frame.crop((474,112,621,206)).rotate(-16,expand=True)
+    if (ui.line(panel,reader,(28,38,153,90),.82)!='.4000'
+            or not all(ui.line(panel,reader,rect,.94)=='4000'
+                       for rect in ((44,39,142,86),(48,46,145,83)))):
+        return None
+    # Count our identified left shared occupant once, not as a foe or a
+    # vacant lane. Require real outlines in all seven remaining enemy slots.
+    if (empty_lanes(frame)!=(True,True,True,False,True,True,True,True)
+            or ui.board_load(frame)!=(0,False) or ui.enemy_backrow_visible(frame)):
+        return None
+    enemies=list(ui.field_stats(frame,reader,True))
+    if enemies or next(ui.enemy_defenders(frame,reader,enemies),None) is not None:return None
+    left,right=(714,508),(912,607)
+    own={pos:atk for atk,pos in ui.field_stats(frame,reader)}
+    if own.keys()!={left,right} or not v._own_brave(frame,reader,left):return None
+    a,b=own[left],own[right]
+    if (not 3100<=a<=3400 or a%100 or a+b<4000
+            or ui.line(frame,reader,(668,496,760,520),.90)!=f'ATK{a}'
+            or ui.line(frame,reader,(698,498,761,518),.96)!=str(a)
+            or ui.line(frame,reader,(864,595,960,619),.85) not in
+                  (f'ATK{b}',f'RTK{b}',f'ATK-{b}',f'RTK-{b}')
+            or ui.line(frame,reader,(903,596,960,617),.96)!=str(b)):
+        return None
+    if spell=='instant':
+        if b!=900 or _identity(frame,reader,*right)!='mole':return None
+    elif b!=a or not v.brave_art(frame,right):return None
+    return turn,spell,4000,((left,a),(right,b))
+
+
+def clear_direct_probe(frame,reader,turn,spell,previous):
+    key=clear_direct_key(frame,reader,turn,spell)
+    if key is None:return 'fallback',None,'目前的两体直击未核实'
+    return _pair(frame,('clear-direct',*key),'双实体可尝试直击，保留融合，结算后重算',previous,'direct')
+
+
 def probe(frame,reader,turn,spell,hand,previous,*,after_earth=False):
     """Exactly one extra frame for a positive hypothesis, no repeated waits."""
     if spell not in ('instant','poly','fusion') or not any(k==spell for k,_ in hand):

@@ -1757,6 +1757,7 @@ class Jaden:
             self.routes=Routes(default_enabled=production_routes)
         self.goal_sample=None
         self.goal_preserved=False
+        self.direct_clear_sample=self.direct_clear_offer=None
         self.panel_pick=None
         self.effect=None
         self.chain_choice=None
@@ -1828,6 +1829,7 @@ class Jaden:
         self.converter_proof=None
         self.goal_sample=None
         self.goal_preserved=False
+        self.direct_clear_sample=self.direct_clear_offer=None
         self.observed_turn=turn
         self.contact=False
         self.brave_proof=None
@@ -3602,10 +3604,28 @@ class Jaden:
                     and not (routes.secondary and (routes.secondary.armed or routes.secondary.busy
                                                    or routes.secondary.grid_since is not None)))
 
+    def _direct_clear_scope(self,turn,spell):
+        routes=self.routes
+        if (not self.goal_live or not routes or not routes.approved or turn!=self.turn
+                or turn!=self.observed_turn or self.fusion_turn==turn
+                or self.attacked or self.menu_attempts or self.pending_attacker
+                or self.effect or self.chain_choice or self.waiting or self.panel_pick or self.discard
+                or self.fusion_pick or self.fusion_retry or self.pending_set_slot or self.search_retry
+                or self.pending_trap_hand_count is not None or self.landing or self.pending_neos_slot
+                or routes.offer or routes.active
+                or (routes.secondary and (routes.secondary.armed or routes.secondary.busy
+                                           or routes.secondary.grid_since is not None))):
+            return False
+        return ((spell=='instant' and self.summoned and self.target==('summon','mole'))
+                or (spell=='fusion' and self.target==('fusion','instant') and 'instant' in self.tried
+                    and self.fusion_source=='instant' and self.fusion_type=='brave'
+                    and self.materials==['neos','mole']))
+
     def step(self,frame,reader,top,turn):
         if self.turn!=turn:self.begin(turn)
         closed,self.closed_contact=self.closed_contact,None
         previous,self.goal_sample=self.goal_sample,None
+        prev_direct,self.direct_clear_sample=self.direct_clear_sample,None
         if '抽' in top:
             if phase_visible(frame):return None
             if large_card(frame):
@@ -3625,7 +3645,8 @@ class Jaden:
         if battle and self.goal_preserved:
             logging.info('fusion-goal: battle turn=%s 已进入战斗步骤，按现有攻击菜单逐次复核',turn)
             self.goal_preserved=False
-            if self.state=='pressure_phase':self.state='phase'
+            if self.state in ('pressure_phase','direct_clear_phase'):self.state='phase'
+            self.direct_clear_offer=None
         if not battle and '行动' not in top:return None
         # The session has already handled any modal. Only advance a visible
         # speech bubble or full card while the normal action menu is hidden.
@@ -3825,6 +3846,19 @@ class Jaden:
                 self.tried.discard(name)
                 self.hand_point=None
             return (.69,.5),'收起卡片'
+        if self.state=='direct_clear_phase' and not battle:
+            from jaden_goal_gate import battle_offered,clear_direct_key
+            key,sent,issued=self.direct_clear_offer
+            if time.monotonic()-sent>=5:
+                raise RuntimeError('请接手当前回合：未核实双体直击的战斗入口，未点击结束回合')
+            spell=key[1]
+            if issued or not self._direct_clear_scope(turn,spell):return None
+            cmd=phase_button(frame,turn,False)
+            if (not cmd or cmd[1]!='进入战斗阶段' or not battle_offered(frame,reader,turn)
+                    or clear_direct_key(frame,reader,turn,spell)!=key):return None
+            self.direct_clear_offer=(key,sent,True)
+            self.phase_time=self.battle_entry_time=time.monotonic()
+            return cmd
         if self.state=='pressure_phase' and not battle:
             from jaden_goal_gate import battle_offered
             if not self._after_earth(turn):
@@ -4119,6 +4153,19 @@ class Jaden:
                 # Existing direct-attack preservation has first refusal.
                 # The separate route switch can then bind a verified spell.
                 if action=='fusion' and goal_ready:
+                    if self._direct_clear_scope(turn,name):
+                        from jaden_goal_gate import clear_direct_probe
+                        cmd=phase_button(frame,turn,False)
+                        if cmd and cmd[1]=='打开阶段菜单':
+                            status,self.direct_clear_sample,reason=clear_direct_probe(
+                                frame,reader,turn,name,prev_direct)
+                            if status=='verify':return None
+                            if status=='direct':
+                                self.direct_clear_offer=(prev_direct.key[1:],time.monotonic(),False)
+                                self.goal_preserved=True
+                                self.state='direct_clear_phase'
+                                logging.info('fusion-goal: direct turn=%s spell=%s %s',turn,name,reason)
+                                return cmd
                     try:
                         from jaden_goal_gate import probe
                         result,self.goal_sample,reason=probe(frame,reader,turn,name,hand,previous,
