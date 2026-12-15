@@ -1802,6 +1802,7 @@ class Jaden:
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
+        self.knight_floor=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.interrupt_aliases=()
@@ -1853,6 +1854,7 @@ class Jaden:
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
+        self.knight_floor=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.attacked.clear()
@@ -1914,6 +1916,7 @@ class Jaden:
 
     def _remember_zones(self,frame,reader):
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
+        self.knight_floor=None
         if (self.target not in (('set','gardna'),('set','book'),('fusion','instant'),('fusion','fusion'),
                                 ('fusion','poly'),
                                 ('summon','alias'),('summon','mole'),('summon','gardna'))
@@ -1929,6 +1932,9 @@ class Jaden:
             elif self.target==('fusion','poly'):return
         if front or rear:
             self.open_zones=(self.turn,self.target,self.hand_point,front,rear)
+        if self.target==('fusion','fusion') and not front:
+            from jaden_knight_landing import KnightLanding
+            self.knight_floor=KnightLanding.remember(self,frame,reader)
 
     def _arm_landing(self,frame,reader):
         if not self.open_zones or self.open_zones[:3]!=(self.turn,self.target,self.hand_point):return
@@ -2957,6 +2963,8 @@ class Jaden:
                 if blue_ratio(frame,(718,609,907,650))>.6:
                     self.state='scan'
                     self.position_checked=False
+                    if self.knight_floor and self.fusion_type=='knight':
+                        self.knight_floor.arm(self,frame,reader)
                     if (self.neos_front and self.target==('fusion','fusion') and self.fusion_source=='fusion'
                             and self.fusion_type=='brave' and self.materials==['neos','mole']
                             and not self.waiting and not self.fusion_pick):
@@ -2970,6 +2978,9 @@ class Jaden:
                         self.pending_neos_slot=('brave',time.monotonic())
                     return px(813,631),'确认攻击表示'
                 return px(705,484),'选择攻击表示'
+            if self.knight_floor:
+                shared=self.knight_floor.pick(self,frame,reader)
+                if shared is not False:return shared
             zone=placement(frame,reader)
             pair=bool(self.landing and self._paired_rear_landing(self.landing[0]))
             # A straight pair alone must not win on a corrupted wide title.
