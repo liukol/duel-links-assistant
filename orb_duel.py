@@ -1825,6 +1825,7 @@ class Jaden:
         self.goal_sample=None
         self.goal_preserved=False
         self.direct_clear_sample=self.direct_clear_offer=None
+        self.right_direct_sample=self.right_direct_reference=None
         self.panel_pick=None
         self.effect=None
         self.chain_choice=None
@@ -1901,6 +1902,7 @@ class Jaden:
         self.goal_sample=None
         self.goal_preserved=False
         self.direct_clear_sample=self.direct_clear_offer=None
+        self.right_direct_sample=self.right_direct_reference=None
         self.observed_turn=turn
         self.contact=False
         self.brave_proof=None
@@ -4121,7 +4123,8 @@ class Jaden:
                 or (routes.secondary and (routes.secondary.armed or routes.secondary.busy
                                            or routes.secondary.grid_since is not None))):
             return False
-        return ((spell=='instant' and self.summoned and self.target==('summon','mole'))
+        return (spell=='right-brave'
+                or (spell=='instant' and self.summoned and self.target==('summon','mole'))
                 or (spell=='fusion' and self.target==('fusion','instant') and 'instant' in self.tried
                     and self.fusion_source=='instant' and self.fusion_type=='brave'
                     and self.materials==['neos','mole']))
@@ -4132,6 +4135,7 @@ class Jaden:
         closed,self.closed_contact=self.closed_contact,None
         previous,self.goal_sample=self.goal_sample,None
         prev_direct,self.direct_clear_sample=self.direct_clear_sample,None
+        prev_right,self.right_direct_sample=self.right_direct_sample,None
         if '抽' in top:
             if phase_visible(frame):return None
             if large_card(frame):
@@ -4152,7 +4156,7 @@ class Jaden:
             logging.info('fusion-goal: battle turn=%s 已进入战斗步骤，按现有攻击菜单逐次复核',turn)
             self.goal_preserved=False
             if self.state in ('pressure_phase','direct_clear_phase'):self.state='phase'
-            self.direct_clear_offer=None
+            self.direct_clear_offer=self.right_direct_reference=None
         if not battle and '行动' not in top:return None
         # The session has already handled any modal. Only advance a visible
         # speech bubble or full card while the normal action menu is hidden.
@@ -4364,12 +4368,16 @@ class Jaden:
             from jaden_goal_gate import battle_offered,clear_direct_key
             key,sent,issued=self.direct_clear_offer
             if time.monotonic()-sent>=5:
-                raise RuntimeError('请接手当前回合：未核实双体直击的战斗入口，未点击结束回合')
+                raise RuntimeError('请接手当前回合：未核实直击的战斗入口，未点击结束回合')
             spell=key[1]
             if issued or not self._direct_clear_scope(turn,spell):return None
             cmd=phase_button(frame,turn,False)
-            if (not cmd or cmd[1]!='进入战斗阶段' or not battle_offered(frame,reader,turn)
-                    or clear_direct_key(frame,reader,turn,spell)!=key):return None
+            if not cmd or cmd[1]!='进入战斗阶段':return None
+            if spell=='right-brave':
+                from jaden_right_lethal import battle_ready
+                if not battle_ready(self.right_direct_reference,frame,reader,key):return None
+            elif not battle_offered(frame,reader,turn) or clear_direct_key(frame,reader,turn,spell)!=key:
+                return None
             self.direct_clear_offer=(key,sent,True)
             self.phase_time=self.battle_entry_time=time.monotonic()
             return cmd
@@ -4594,6 +4602,19 @@ class Jaden:
                     and not (self.contact and len(self.materials)<2)
                     and not (self.fusion_source and len(self.materials)==1)
                     and reader is not None and frame is not None and frame.size==(1626,971))
+        if goal_ready and self._direct_clear_scope(turn,'right-brave'):
+            from jaden_right_lethal import probe
+            opened=phase_button(frame,turn,False)
+            if opened and opened[1]=='打开阶段菜单':
+                status,self.right_direct_sample=probe(frame,reader,turn,prev_right)
+                if status=='verify':return None
+                if status=='direct':
+                    self.direct_clear_offer=(prev_right.key[1:],time.monotonic(),False)
+                    self.right_direct_reference=frame
+                    self.goal_preserved=True
+                    self.state='direct_clear_phase'
+                    logging.info('fusion-goal: direct turn=%s 已核实右共享勇猛足够尝试直击，保留普召与融合',turn)
+                    return opened
         self.effect=None
         self.chain_choice=None
         self.contact=False
