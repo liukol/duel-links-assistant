@@ -1273,6 +1273,13 @@ def _fusion_art(frame,x,y):
     return np.asarray(frame.crop((x-23,y-26,x+23,y+14)),dtype=np.int16)
 
 
+def _same_shaded_art(before,after,maximum,minimum):
+    """Bounded color shift with the same luminance pattern in this slot."""
+    if np.abs(before-after).mean()>maximum:return False
+    a,b=(tile.mean(axis=2).ravel() for tile in (before,after))
+    return min(a.std(),b.std())>10 and np.corrcoef(a,b)[0,1]>minimum
+
+
 def _extra_icon(frame,x,y):
     # Include the EX lettering, not just the deck-coloured centre.
     return np.asarray(frame.crop((x-43,y+30,x-13,y+59)),dtype=np.int16)
@@ -2204,6 +2211,49 @@ class Jaden:
                 or not _cyclone_set_pair(frame,ready)):return None
         return expected
 
+    def _cyclone_zoom_proof(self,frame,reader,slot,ready):
+        """The live single-enemy destruction picker can zoom after selection."""
+        from duel_layout_evidence import opaque_picker_rails
+        if (reader is None or self.effect!='cyclone' or not self._cyclone_cast_current()
+                or self.state!='scan' or self.target!=('support','cyclone')
+                or self.cyclone_pair or self.disruption_context or self.discard or self.waiting
+                or self.panel_pick or self.fusion_pick or self.chain_choice
+                or 'cyclone' not in self.tried or not opaque_picker_rails(frame)
+                or large_card(frame) or _picker_ready(frame) is not ready
+                or _picker_heading(frame,reader)!=('destroy','选择卡并将其破坏。')
+                or line(frame,reader,(973,61,1050,103),.88)!=f'回合{self.turn}'
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(1243,811,1360,837),.90) not in ('发动[气旋]','发动[氣旋]')
+                or line(frame,reader,(25,550,152,588),.90) not in ('气旋','氣旋')
+                or line(frame,reader,(745,882,883,927),.75)!='确认'
+                or legal_enemy_slots(frame)!=[slot] or _selected_enemy(frame,*slot)!=ready):return None
+        x,y=slot
+        art=np.asarray(frame.crop((x-26,y-42,x+26,y+48)),dtype=np.int16)
+        badge=np.asarray(frame.crop((x-39,y+28,x-18,y+59)),dtype=np.int16)
+        r,g,b=art.transpose(2,0,1)
+        br,bg,bb=badge.transpose(2,0,1)
+        if ((art.max(axis=2)<67).mean()<=.55 or ((r>g+34)&(g>b+8)).mean()<=.12
+                or ((br>160)&(br>bg+25)&(bb<135)).sum()<170):return None
+        own={}
+        for cy in (639,757):
+            for cx in (545,652,759,866,973,1080):
+                if (cx,cy)==slot:continue
+                if (_selected_own_slot(frame,cx,cy-1)
+                        or _picker_marked(frame,cx,cy,'own')):return None
+                if card_side(frame,cx,cy)=='own':
+                    own[cx,cy]=_fusion_art(frame,cx,cy)
+        # Do not borrow an anchor from the newly zoomed playing field.
+        return (art,badge,own) if own else None
+
+    def _same_cyclone_zoom(self,frame,reader,slot,proof):
+        if proof is None:return False
+        now=self._cyclone_zoom_proof(frame,reader,slot,True)
+        if not now:return False
+        art,badge,own=proof
+        return (_same_shaded_art(art,now[0],16,.935)
+                and _same_shaded_art(badge,now[1],6,.97) and own.keys()==now[2].keys()
+                and all(np.abs(tile-now[2][p]).mean()<=4 for p,tile in own.items()))
+
     def _cyclone_choice(self,frame,reader,title):
         # Only Cyclone's own destruction prompt restricts the grid to spells
         # and traps. Never treat an arbitrary highlighted footer as permission.
@@ -2242,11 +2292,11 @@ class Jaden:
             # only move the highlight. Never confirm an untracked enemy pick.
             if any(_selected_enemy(frame,*s) for s in slots):return None
         elif enabled:
-            slot,portrait=self.cyclone_target
+            slot,portrait,zoom=self.cyclone_target
             if slot not in slots or not _selected_enemy(frame,*slot):return None
             x,y=slot
             current=np.asarray(frame.crop((x-19,y-19,x+19,y+19)),dtype=np.int16)
-            if np.abs(current-portrait).mean()>10:return None
+            if np.abs(current-portrait).mean()>10 and not self._same_cyclone_zoom(frame,reader,slot,zoom):return None
             if not circle or is_circle(line(frame,reader,(584,232,980,268),.74)):
                 self.effect=self.cyclone_target=self.disruption_context=self.cyclone_cast=None
                 self.cyclone_pair=False
@@ -2258,7 +2308,8 @@ class Jaden:
         remaining=[slot for slot in slots if slot not in self.disruption_tried]
         if remaining:
             x,y=slot=remaining[0]
-            self.cyclone_target=(slot,np.asarray(frame.crop((x-19,y-19,x+19,y+19)),dtype=np.int16))
+            zoom=self._cyclone_zoom_proof(frame,reader,slot,False) if not enabled and len(slots)==1 else None
+            self.cyclone_target=(slot,np.asarray(frame.crop((x-19,y-19,x+19,y+19)),dtype=np.int16),zoom)
             self.disruption_tried.add(slot)
             self.action_time=time.monotonic()
             return px(x,y),'查找黑魔导阵' if circle else '选择对手卡片'
@@ -2391,6 +2442,40 @@ class Jaden:
         return (marked==[(x,y)] and [name for name,(u,v) in card_matches(frame,extra=True)
                 if abs(u*1626-x)<=3 and abs(v*971-y)<=3]==['brave'])
 
+    def _same_brave_preview(self,frame,reader):
+        """A preview can relight both Brave copies, not change the chosen slot."""
+        from duel_layout_evidence import opaque_picker_rails
+        if not self.brave_fade or self.target!=('fusion','fusion'):return False
+        receipt,icon=self.brave_fade
+        if (receipt.pick is not self.fusion_pick or not 0<=time.monotonic()-receipt.sent<=15
+                or self.discard or self.resume_grid or (self.routes and self.routes.active)
+                or not opaque_picker_rails(frame) or _picker_ready(frame) is not True
+                or line(frame,reader,(1243,811,1360,837),.90)!='发动[新宇结合]'
+                or line(frame,reader,(584,232,980,268),.90) not in _FUSION_NAMES['brave']):
+            return False
+        _,source,key,x,y,zone,_,target=receipt.pick
+        if (source,key,target,zone)!=('fusion','brave','brave','deck'):return False
+        picked=(x,y)
+        grid=_FusionRetry._grid(frame)
+        if grid.keys()!=receipt.grid.keys() or len(grid)!=3 or picked not in grid:return False
+        anchor,*copies=sorted(grid)
+        if picked not in copies or not all(p[1]==y for p in grid):return False
+        if [p for p in grid if _selected_own_slot(frame,*p) or _picker_marked(frame,*p,'own')]!=[picked]:
+            return False
+        old_glyph=icon[4:24,2:22]
+        glyph=_extra_icon(frame,*picked)[4:24,2:22]
+        if old_glyph.std()<10 or np.abs(glyph-old_glyph).mean()>4:return False
+        for p,(side,origin,art) in grid.items():
+            old_side,old_origin,old=receipt.grid[p]
+            if (old_side!='own' or (side!='own' and not (p==picked and side is None))
+                    or origin!='deck' or old_origin not in (None,'deck')):return False
+            if p==anchor:
+                if old_origin!='deck' or np.abs(art-old).mean()>4:return False
+            elif not _same_shaded_art(old,art,18,.975):return False
+        known={_picker_slot(pos):name for name,pos in card_matches(frame,extra=True)}
+        return (known.get(_picker_slot(px(*anchor)))=='knight'
+                and all(known.get(_picker_slot(px(*p)))=='brave' for p in copies))
+
     def _remember_poly_knight_fade(self,frame,reader):
         receipt=self.fusion_retry
         slots=((545,638),(652,638),(759,638),(866,638))
@@ -2454,10 +2539,17 @@ class Jaden:
         if grid.keys()!=receipt.grid.keys() or slot not in grid:return False
         marked=[p for p in grid if _selected_own_slot(frame,*p) or _picker_marked(frame,*p,'own')]
         if marked!=[slot]:return False
+        shaded=anchor=False
         for p,(side,zone,art) in grid.items():
             old_side,old_zone,old_art=receipt.grid[p]
             if (old_side!='own' or (side!='own' and not (p==slot and side is None))
-                    or zone!=old_zone or np.abs(art-old_art).mean()>4):return False
+                    or zone!=old_zone):return False
+            if np.abs(art-old_art).mean()>4:
+                if not _same_shaded_art(old_art,art,10,.985):return False
+                shaded=True
+            elif p!=slot:anchor=True
+        if shaded and (not anchor or line(frame,reader,(584,232,980,268),.90) not in _FUSION_NAMES['earth']):
+            return False
         # Check the EX glyph inside the animated frame; it may not classify
         # as a regular deck-zone icon even on the unselected portrait.
         icon=_extra_icon(frame,*slot)[4:24,2:22]
@@ -2496,12 +2588,15 @@ class Jaden:
               and _material_zone(frame,x,y)==zone and np.abs(_fusion_art(frame,x,y)-art).mean()<=4)
         named=_fusion_name(frame,reader,key)
         poly_knight=bool(self.poly_knight_fade and self.poly_knight_fade[0].pick is self.fusion_pick)
+        preview_brave=False
         if earth_pick:
             if not named or not self._same_contact_earth(frame,reader):return None
         elif poly_knight:
             if not named or not self._same_poly_knight_fade(frame,reader):return None
         elif not (same and named):
-            if not self._same_faded_brave(frame):return None
+            if not self._same_faded_brave(frame):
+                if not named or not self._same_brave_preview(frame,reader):return None
+                preview_brave=True
             if not named:
                 # The translucent wide heading picked up a trailing horizontal
                 # stroke. Only a bound, unchanged EX grid permits this re-read.
@@ -2542,7 +2637,8 @@ class Jaden:
         if key=='neos' and zone!='deck':self.gardna_finish=None
         if strict and key=='neos' and (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader):
             self.brave_proof=('neos',turn,source)
-        self.fusion_retry=None if poly_knight or second_deck or earth_pick else _FusionRetry.arm(self,frame,reader,True)
+        self.fusion_retry=(None if poly_knight or second_deck or earth_pick or preview_brave
+                           else _FusionRetry.arm(self,frame,reader,True))
         if self.routes:self.routes.receipt(self.fusion_pick)
         self.fusion_pick=None
         self.brave_fade=self.poly_knight_fade=self.contact_earth_fade=None
