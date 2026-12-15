@@ -68,6 +68,26 @@ class LandingEvidence(unittest.TestCase):
             self.assertFalse(j._lit_landing(self.f,None))
             self.assertIsNone(j.landing)
 
+    def test_raised_contact_requires_both_reads_of_the_same_print(self):
+        frame=Image.new('RGB',(1626,971),(111,116,114))
+        frame.paste((25,132,116),(758,819,785,837))  # actual header region
+        bound=ui.px(771,898)
+        one=[('instant',ui.px(771,891))]
+        two=[('instant',ui.px(771,895))]
+        with patch.object(ui,'card_matches',side_effect=[[],one,two]):
+            self.assertTrue(ui._raised_portrait(frame,'instant',bound))
+        for sequence in (
+            [[],one,[]],
+            [[],one,[('instant',ui.px(774,895))]],  # within lane, wrong agreement
+            [[],one,[('fusion',ui.px(771,895))]],
+            [[('poly',ui.px(771,879))],one,two],  # do not override a risen rival match
+        ):
+            with patch.object(ui,'card_matches',side_effect=sequence):
+                self.assertFalse(ui._raised_portrait(frame,'instant',bound))
+        with patch.object(ui,'card_matches',return_value=[]) as matcher:
+            self.assertFalse(ui._raised_portrait(frame,'poly',bound))
+            matcher.assert_called_once()
+
 
 @unittest.skipUnless(os.environ.get('JADEN_GARDNA_ARCHIVE'),'saved 140955 crossing')
 class CrossingArchive(unittest.TestCase):
@@ -142,3 +162,27 @@ class CrossingArchive(unittest.TestCase):
         for n in range(64,67):self.step(n)
         self.assertEqual(self.step(67)[1],'盖放 · book')
         self.land(8,709,680)
+
+    def test_already_bound_contact_in_three_card_fan(self):
+        self.start(6)
+        self.assertEqual(self.step(99),(ui.px(771,898),'选择手牌 · instant'))
+        self.assertEqual(self.step(100)[1],'发动奇迹接触')
+        f=self.read('wait-13')
+        self.assertIn(('fusion',ui.px(764,906)),ui.card_matches(f,True))
+        rect=(600,782,970,971)
+        # Keep the legal square, exact menu and left-card label intact.
+        # Only replace/move the hand evidence below the board.
+        not_lifted=f.copy()
+        not_lifted.paste(self.read(99).crop(rect),rect)
+        moved=f.copy()
+        moved.paste(f.crop(rect),(618,782))
+        wrong=f.copy()
+        wrong.paste(self.read('wait-3').crop(rect),(637,771))
+        covering=f.copy()
+        covering.paste((126,130,124),(758,819,785,837))  # pavement, not a printed title
+        self.assertIn(('fusion',ui.px(771,891)),ui.card_matches(wrong.crop((0,-12,1626,959)),True))
+        self.assertIn(('instant',ui.px(789,895)),ui.card_matches(moved.crop((0,-16,1626,955)),True))
+        for frame in (not_lifted,moved,wrong,covering):
+            self.reader.begin_frame()
+            self.assertIsNone(self.game.step(frame,self.reader))
+        self.land(13,709,680)

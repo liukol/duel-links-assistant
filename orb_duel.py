@@ -644,7 +644,24 @@ def _raised_portrait(frame,name,point):
     # Same card, same column and a genuine rise after its command.
     matches=[key for key,(u,v) in card_matches(frame,True)
              if abs(u-point[0])*1626<=10 and 8<=(point[1]-v)*971<=26]
-    if matches or name!='gardna':return matches==[name]
+    if matches:return matches==[name]
+    if name=='instant' and frame.size==(1626,971):
+        # A raised Miracle Contact can cross the ordinary hand ROI's top
+        # cutoff. Reuse the artwork, printed header and text-panel checks
+        # at two heights. Both must identify the same lifted print in the
+        # bound column after mapping back to the original canvas.
+        bound_x,bound_y=round(point[0]*1626),round(point[1]*971)
+        seen=[]
+        for pad in (12,16):
+            lifted=frame.crop((0,-pad,1626,971-pad))
+            hit=[(k,round(u*1626),round(v*971)-pad)
+                 for k,(u,v) in card_matches(lifted,True)
+                 if abs(round(u*1626)-bound_x)<=6 and 12<=bound_y-round(v*971)+pad<=24]
+            if len(hit)!=1 or hit[0][0]!=name:return False
+            seen.append(hit[0][1:])
+        (x,y),(u,v)=seen
+        return max(abs(x-u),abs(y-v))<=2 and _spell_header_surface(frame,name,x,y)
+    if name!='gardna':return False
     # On a five-card fan only the enlarged left strip of Gardna is exposed.
     # Limit this re-read to the already bound card, not the hand matcher.
     import cv2
