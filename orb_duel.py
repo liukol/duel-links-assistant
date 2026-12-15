@@ -297,12 +297,26 @@ def phase_button(frame, turn, battle):
     return None
 
 
+def _sloped_slot(gold,x,y):
+    # Perspective smears a thick rail across several columns. Require BOTH
+    # rails on the same rows, a clear interior and two horizontal end caps.
+    rows=gold[y-40:y+40]
+    left=rows[:,x-47:x-22].sum(axis=1)
+    right=rows[:,x+22:x+47].sum(axis=1)
+    clear=rows[:,x-19:x+19].mean(axis=1)<.15
+    if ((left>=4)&(right>=4)&clear).mean()<.75:return False
+    for cap in (gold[y-63:y-41,x-24:x+24],gold[y+41:y+63,x-24:x+24]):
+        if (cap.mean(axis=1)>.75).sum()<3:return False
+    return True
+
+
 def placement(frame,reader):
     # Search for both actual highlight rails in one fixed slot. A bright or
     # warm mat changes the total gold area; it does not choose a destination.
-    pixels=np.asarray(frame.crop((652,447,976,742)),dtype=np.int16)
+    pixels=np.asarray(frame.crop((640,398,986,751)),dtype=np.int16)
     r,g,b=pixels.transpose(2,0,1)
-    gold=(r>203)&(g>188)&(b<r-31)
+    board=(r>203)&(g>188)&(b<r-31)
+    gold=board[447-398:742-398,652-640:976-640]  # original straight-rail ROI
     choices=[]
     for y in (566,680,466):
         for x in (813,709,917):
@@ -318,9 +332,17 @@ def placement(frame,reader):
                     and min(np.abs(np.diff(left.astype(np.int8),axis=1)).mean(axis=0).max(),
                             np.abs(np.diff(right.astype(np.int8),axis=1)).mean(axis=0).max())>.60):
                 choices.append((x,y))
-    if not choices:return False
+    # Keep the existing destination if a straight slot was verified. An
+    # outlined slot needs at least 60*8 side pixels and 6*37 cap pixels.
+    sloped=not choices
+    if sloped:
+        if frame.size!=(1626,971) or board.sum()<702:return False
+        choices=[(x,y) for y in (566,680,466) for x in (813,709,917)
+                 if (x,y)!=(813,466) and _sloped_slot(board,x-640,y-398)]
+        if not choices:return False
     msg=line(frame,reader,(625,300,1000,339),.55)
     if '选择' not in msg or '状态' not in msg:return False
+    if sloped and not re.fullmatch('选择.{1,35}的状态[。.]?',msg):return False
     return px(*choices[0]),'选择高亮空位'
 
 
