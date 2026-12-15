@@ -143,6 +143,29 @@ class Secondary(unittest.TestCase):
         self.assertEqual(s.end_if_returned, 'shuffle_all_into_deck')
         self.assertFalse(s.automatic)
 
+    def test_magma_lethal_after_a_bounce_uses_the_new_card_count_and_real_defense(self):
+        # Match #3 what-if, not a claim that a second Mole was visible or
+        # that the face-down could be killed. Only after independently
+        # resolving Mole's bounce do Slash, its equips and the Mole leave.
+        base = board('magma', ('neos', 'scarab', 'mole'), skill_magma=True,
+                     allies=(Fighter('brave', 3200), Fighter('mole', 900)),
+                     enemies=(Foe(4200, True), Foe(None, defense=True)), other_cards=4)
+        f = replace(CLEAR, own_st=1, enemy_st=3)
+        routes = score_secondary(base, 'magma', facts=f).options
+        m = next(r for r in routes if r.materials[-1].zone=='grave')
+        self.assertEqual((m.atk, m.field_count, m.raw_damage), (6600, 9, 2400))
+        post = Board(4000, (Fighter('brave', 2900), Fighter('magma', 4600)),
+                     (Foe(None, defense=True),), other_cards=1, clear_backrow=True)
+        self.assertFalse(plan(post).best.open_lethal)
+        # An independently known 1800 DEF is a test branch, not a guessed
+        # reveal. Brave clears it for zero; the direct hit uses 3 cards.
+        readable = replace(post, enemies=(Foe(1800, True, defense=True),))
+        line = plan(readable).best
+        self.assertTrue(line.open_lethal)
+        self.assertEqual([(h.card, h.power, h.damage) for h in line.hits],
+                         [('brave', 2900, 0), ('magma', 4200, 4200)])
+        self.assertFalse(plan(replace(readable, known_guard_count=1)).best.open_lethal)
+
     def test_storm_can_open_battle_damage_even_if_wipe_count_is_negative(self):
         b = board('storm', ('neos', 'hummingbird', 'dolphin'),
                   allies=(Fighter('brave', 3600),), enemies=(Foe(3500, True),), other_cards=3)
