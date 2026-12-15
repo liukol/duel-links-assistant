@@ -1177,6 +1177,11 @@ def _fusion_art(frame,x,y):
     return np.asarray(frame.crop((x-23,y-26,x+23,y+14)),dtype=np.int16)
 
 
+def _extra_icon(frame,x,y):
+    # Include the EX lettering, not just the deck-coloured centre.
+    return np.asarray(frame.crop((x-43,y+30,x-13,y+59)),dtype=np.int16)
+
+
 def _fusion_prompt(frame,reader,source,*,confirming=False):
     """Read the prompt, not the ATK numbers behind its translucent right end."""
     expected,end,cues=_FUSION_TITLES[source]
@@ -1577,6 +1582,7 @@ class Jaden:
         self.brave_proof=None
         self.fusion_pick=None
         self.fusion_retry=None
+        self.brave_fade=None
         self.resume_grid=()
         self.waiting=False
         self.search_retry=None
@@ -1625,6 +1631,7 @@ class Jaden:
         self.brave_proof=None
         self.fusion_pick=None
         self.fusion_retry=None
+        self.brave_fade=None
         self.resume_grid=()
         self.twin_bounce=False
         self.alt_retry=None
@@ -1981,6 +1988,32 @@ class Jaden:
         self.fusion_pick=(self.turn,source,name,x,y,zone,_fusion_art(frame,x,y),name if extra else self.fusion_type)
         return True
 
+    def _same_faded_brave(self,frame):
+        # The fading Neos Fusion illustration can tint an otherwise readable
+        # Extra grid. Keep the original receipt, never an interchangeable copy.
+        from duel_layout_evidence import opaque_picker_rails
+        if not self.brave_fade or self.target!=('fusion','fusion'):return False
+        receipt,icon=self.brave_fade
+        if (receipt.pick is not self.fusion_pick or time.monotonic()-receipt.sent>15
+                or self.discard or self.resume_grid or (self.routes and self.routes.active)
+                or not opaque_picker_rails(frame) or _picker_ready(frame) is not True):return False
+        _,source,key,x,y,zone,_,target=receipt.pick
+        if (source,key,target,zone)!=('fusion','brave','brave',None):return False
+        def matches(a,b,threshold):
+            return (min(a.std(),b.std())>10 and np.abs(a-b).mean()<24
+                    and np.corrcoef(a.ravel(),b.ravel())[0,1]>threshold)
+        if not matches(icon,_extra_icon(frame,x,y),.98):return False
+        grid=_FusionRetry._grid(frame)
+        if grid.keys()!=receipt.grid.keys() or (x,y) not in grid:return False
+        marked=[]
+        for p,(side,origin,portrait) in grid.items():
+            old_side,_,art=receipt.grid[p]
+            if (old_side!='own' or side=='enemy' or origin!='deck'
+                    or not matches(art,portrait,.97)):return False
+            if _selected_own_slot(frame,*p) or _picker_marked(frame,*p,'own'):marked.append(p)
+        return (marked==[(x,y)] and [name for name,(u,v) in card_matches(frame,extra=True)
+                if abs(u*1626-x)<=3 and abs(v*971-y)<=3]==['brave'])
+
     def _confirm_fusion_pick(self,frame,reader):
         turn,source,key,x,y,zone,art,target=self.fusion_pick
         extra=target==key
@@ -1999,10 +2032,10 @@ class Jaden:
                     and line(frame,reader,(758,884,868,925),.55)!='确认')):return None
         selected=[(cx,cy) for cy in (638,757) for cx in (545,652,759,866,973,1080)
                   if _selected_own_slot(frame,cx,cy)]
-        if (selected!=[(x,y)] or card_side(frame,x,y)=='enemy'
-                or _material_zone(frame,x,y)!=zone
-                or np.abs(_fusion_art(frame,x,y)-art).mean()>4
-                or not _fusion_name(frame,reader,key)):return None
+        same=(selected==[(x,y)] and card_side(frame,x,y)!='enemy'
+              and _material_zone(frame,x,y)==zone and np.abs(_fusion_art(frame,x,y)-art).mean()<=4)
+        if not same and not self._same_faded_brave(frame):return None
+        if not _fusion_name(frame,reader,key):return None
         if self.resume_grid:
             # Two different duels can have a deck Neos in the same first
             # slot. A handoff receipt must still be the SAME material grid.
@@ -2031,6 +2064,7 @@ class Jaden:
         self.fusion_retry=_FusionRetry.arm(self,frame,reader,True)
         if self.routes:self.routes.receipt(self.fusion_pick)
         self.fusion_pick=None
+        self.brave_fade=None
         self.resume_grid=()
         self.waiting=False
         if extra:self.extra_cover_waits=0
@@ -2987,7 +3021,13 @@ class Jaden:
                     self.waiting=True
                     return choice
                 self.waiting=True
-                if self.fusion_pick:self.fusion_retry=_FusionRetry.arm(self,frame,reader,False)
+                if self.fusion_pick:
+                    self.fusion_retry=_FusionRetry.arm(self,frame,reader,False)
+                    self.brave_fade=None
+                    if (self.fusion_retry and label=='选择融合怪兽' and name=='brave'
+                            and self.fusion_source=='fusion' and self.fusion_pick[5] is None
+                            and self.target==('fusion','fusion')):
+                        self.brave_fade=(self.fusion_retry,_extra_icon(frame,*self.fusion_pick[3:5]))
                 return pos,label+' · '+name
         # First occupied cell of a required choice, restricted to the duel overlay.
         if label in ('选择融合怪兽','选择融合素材'):
