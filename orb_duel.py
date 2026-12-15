@@ -2087,6 +2087,19 @@ class Jaden:
                 if blue_ratio(frame,(681,876,944,926))>.61:
                     title_card=line(frame,reader,(584,232,980,268),.6)
                     correct=(named_quick_spell(key,title_card) if key in ('book','cyclone') else label in title_card)
+                    # The wide OCR crop may clip the initial 月 and include a
+                    # trailing icon. This is NOT a fuzzy card-name match:
+                    # guarded _weak_picker has already required a blue footer,
+                    # the same unique marked own field slot/art and exact
+                    # 月之书 in BOTH the compact detail and left title crops.
+                    if (not correct and key=='book' and guarded and self.panel_pick
+                            and self.panel_pick[-1] and self.chain_context=='dangerous_attack'
+                            and self.chain_target is not None and self.observed_turn!=self.turn
+                            and self.set_turn.get('book')!=self.observed_turn
+                            and not self.effect and not self.discard
+                            and re.fullmatch('对手宣告了战斗。#?',title)
+                            and re.fullmatch('之[书書].?',title_card)):
+                        correct=True
                     if correct:
                         self.panel_pick=None
                         self.chain_choice=None
