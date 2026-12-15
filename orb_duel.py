@@ -611,6 +611,31 @@ def safe_break_costs(hand):
             +sum(max(0, hand.count(name)-1) for name in protected-{'trap','mole'}))
 
 
+def _bright_backrow_slot(frame,occupied):
+    """Bloom can turn yellow caps nearly white, but not the whole outline."""
+    candidates=[]
+    for x in (813,709,917):
+        if x in occupied:continue
+        tile=np.asarray(frame.crop((x-47,617,x+47,743)),dtype=np.int16)
+        r,g,b=tile.transpose(2,0,1)
+        bright=(r>231)&(g>226)&(b<=r)&(b<=g+2)
+        # A white dialogue box, text, or glare alone is never a highlight.
+        yellow=(bright&(b+10<np.minimum(r,g)))[23:103]
+        paired=(yellow[:,:25].sum(axis=1)>=6)&(yellow[:,-25:].sum(axis=1)>=6)
+        if paired.mean()<.85:continue
+        caps=min((part[:,23:71].mean(axis=1)>.75).sum()
+                 for part in (bright[:22],bright[-22:]))
+        if caps<8:continue  # ATK/DEF lettering can cover the middle cap.
+        # Reject card backs, face-up artwork, lettering and filled white tiles.
+        core=tile[25:101,27:67]
+        edges=(np.abs(np.diff(core.mean(axis=2),axis=1))>25).mean()
+        if (edges>.04 or (np.ptp(core,axis=2)>65).mean()>.08
+                or (core.max(axis=2)<75).mean()>.04
+                or bright[25:101,27:67].mean()>.10):continue
+        candidates.append((caps,paired.mean(),-edges,x))
+    if candidates:return max(candidates)[-1]
+
+
 def _backrow_backs(frame):
     """Visible upright card backs in our three spell/trap zones, not menu portraits."""
     if frame is None:return set()
@@ -1372,6 +1397,7 @@ class Jaden:
         self.trap_count=0
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
+        self.pending_set_slot=None
         self.selected_trap=None
         self.interrupt_aliases=()
         self.verified_discard_budget=0
@@ -1406,6 +1432,7 @@ class Jaden:
         self.rejected_hand={}
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
+        self.pending_set_slot=None
         self.selected_trap=None
         self.attacked.clear()
         self.menu_attempts={}
@@ -1461,6 +1488,31 @@ class Jaden:
                 self.action_time=time.monotonic()
                 return pos,'改选检索 · 新宇结合'
         return False
+
+    def _bright_set_placement(self,frame,reader):
+        # Only the exact Set command can arm this fallback. Never use it for
+        # an activation, summon, effect target or an unbound landing screen.
+        if self.pending_set_slot is None:return False
+        turn,name,point,previous,sent=self.pending_set_slot
+        if (self.target!=('set',name) or self.state!='scan' or self.turn!=turn
+                or self.observed_turn!=turn or self.hand_point!=point
+                or self.effect or self.chain_choice or self.waiting or time.monotonic()-sent>15):
+            self.pending_set_slot=None
+            return False
+        if frame is None or frame.size!=(1626,971) or large_card(frame):return False
+        x=_bright_backrow_slot(frame,previous|_backrow_backs(frame))
+        if x is None:return False
+        names={'book':('月之书','月之書'),'cyclone':('气旋','氣旋','旋风','旋風'),'trap':('雷破',)}
+        label=line(frame,reader,(25,550,152,588),.90)
+        if (label not in names[name] or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+                or line(frame,reader,(625,300,1000,339),.90)!=f'选择“{label}”的状态。'):
+            return None
+        # The selected hand portrait rises a few pixels while the grid opens.
+        hand=[key for key,(u,v) in card_matches(frame,True)
+              if abs(u-point[0])*1626<=12 and abs(v-point[1])*971<=32]
+        if hand!=[name]:return None
+        return px(x,680),'选择高亮空位'
 
     def _settle_break(self,frame,hand):
         # Called only on our action screen. The hand fan may expose a previously
@@ -2068,6 +2120,8 @@ class Jaden:
                     return px(813,631),'确认攻击表示'
                 return px(705,484),'选择攻击表示'
             zone=placement(frame,reader)
+            if zone is False:zone=self._bright_set_placement(frame,reader)
+            if zone:self.pending_set_slot=None
             if zone and self.pending_trap_hand_count is not None and zone[0][1]==px(813,680)[1]:
                 self.trap_zone=round(zone[0][0]*1626)
             if zone is not False:return zone
@@ -2723,6 +2777,8 @@ class Jaden:
                         self.trap_zone=None
                         self.trap_checks=0
                     if name in ('book','cyclone'):self.set_turn[name]=turn
+                    if self.hand_point and name in ('book','cyclone','trap'):
+                        self.pending_set_slot=(turn,name,self.hand_point,_backrow_backs(frame),time.monotonic())
                     x=874 if matched(right) else 811 if matched(center) else 754
                     return px(x,715),'盖放 · '+name
             if not (label or center or right) and time.monotonic()-self.action_time<1.65:
