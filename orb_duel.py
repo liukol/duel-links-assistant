@@ -1498,6 +1498,43 @@ def _picker_heading(frame,reader):
     return None
 
 
+_CYCLONE_PAIR=((545,639),(652,639))
+
+
+def _cyclone_set_pair(frame,ready=False):
+    """Two independently identified opposing backrow options, no own card."""
+    from jaden_goal_gate import _backs
+    from jaden_lane_evidence import empty_at
+    if legal_enemy_slots(frame)!=list(_CYCLONE_PAIR):return False
+    rear=(719,813,906)
+    hidden=_backs(frame,tuple(empty_at(frame,x,243) for x in rear))
+    if hidden is None or len(hidden)!=2:return False
+    for i in hidden:
+        x=rear[i]
+        for dx in (-31,31):
+            a=np.asarray(frame.crop((x+dx-5,241,x+dx+6,314)),dtype=np.int16)
+            r,g,b=a.transpose(2,0,1)
+            glow=(g>145)&(g>r+25)&(g>b+30)
+            if glow.any(1).mean()<.60:return False
+    for y in (639,757):
+        for x in (545,652,759,866,973,1080):
+            if (x,y) not in _CYCLONE_PAIR:
+                # A dark translucent floor is normal. Do not infer vacancy
+                # from failure to detect a red or blue ownership border.
+                if np.asarray(frame.crop((x-39,y-51,x+40,y+53))).max()>90:return False
+                continue
+            a=np.asarray(frame.crop((x-26,y-42,x+26,y+48)),dtype=np.int16)
+            r,g,b=a.transpose(2,0,1)
+            dark=a.max(axis=2)<67
+            if (dark.mean()<=.55 or dark[28:61,16:36].mean()<=.85
+                    or ((r>g+34)&(g>b+8)).mean()<=.12):return False
+            badge=np.asarray(frame.crop((x-39,y+28,x-18,y+59)),dtype=np.int16)
+            r,g,b=badge.transpose(2,0,1)
+            if ((r>160)&(r>g+25)&(b<135)).sum()<170:return False
+    marked=sum(_selected_enemy(frame,*s) for s in _CYCLONE_PAIR)
+    return marked==int(ready)
+
+
 class _FusionRetry:
     """A short-lived receipt, not a second pick or a second material commit."""
 
@@ -1725,6 +1762,8 @@ class Jaden:
         self.disruption_tried=set()
         self.cyclone_ready=False
         self.cyclone_target=None
+        self.cyclone_cast=None
+        self.cyclone_pair=False
         self.set_turn={}
         self.trap_set=False
         self.trap_count=0
@@ -1771,6 +1810,8 @@ class Jaden:
         self.draw_clicks={}
         self.cyclone_ready=False
         self.cyclone_target=None
+        self.cyclone_cast=None
+        self.cyclone_pair=False
         self.last_animation=None
         self.state='scan'
         self.tried.clear()
@@ -2050,13 +2091,42 @@ class Jaden:
             logging.warning('direct-break: 请接手，直击目标未核实且不能取消 turn=%s lane=%s',turn,lane)
         return None
 
+    def _cyclone_cast_current(self):
+        return bool(self.cyclone_cast and self.cyclone_cast[0]==self.turn==self.observed_turn
+                    and 0<=time.monotonic()-self.cyclone_cast[1]<=18)
+
+    def _cyclone_warm_heading(self,frame,reader,ready):
+        """Only retry the exact Shark-frame OCR error on our bound spell."""
+        if (self.effect!='cyclone' or not self._cyclone_cast_current() or self.state!='scan'
+                or self.target!=('support','cyclone') or self.disruption_context
+                or self.discard or self.waiting or self.panel_pick or self.fusion_pick
+                or self.chain_choice or 'cyclone' not in self.tried
+                or (ready and not self.cyclone_pair)
+                or (not ready and (self.cyclone_target or self.disruption_tried))
+                or line(frame,reader,(1245,812,1398,833),.90) not in ('发动[气旋]','发动[氣旋]')
+                or (not ready and line(frame,reader,(25,550,152,588),.90) not in ('气旋','氣旋'))):
+            return None
+        expected='选择卡并将其破坏。'
+        wide=line(frame,reader,(482,538,881,570),.80)
+        if (wide not in (expected,'选择卡并得其破坏。')
+                or any(line(frame,reader,box,.90)!=expected
+                       for box in ((482,538,651,570),(488,538,645,568)))
+                or not _cyclone_set_pair(frame,ready)):return None
+        return expected
+
     def _cyclone_choice(self,frame,reader,title):
         # Only Cyclone's own destruction prompt restricts the grid to spells
         # and traps. Never treat an arbitrary highlighted footer as permission.
         if not title.startswith(('选择卡并将其破坏','选择要破坏的卡','选择要破坏的魔法')):return None
         slots=legal_enemy_slots(frame)
-        enabled=blue_ratio(frame,(681,876,944,926))>.61
+        enabled=bool(blue_ratio(frame,(681,876,944,926))>.61)
         circle=self.disruption_context=='circle'
+        # The proof-bound fallback may not drift to an ordinary target or
+        # forced-own recovery if the board changes after our selection.
+        if self.cyclone_pair and (not self._cyclone_cast_current()
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or _picker_ready(frame) is not enabled
+                or not _cyclone_set_pair(frame,ready=enabled)):return None
         if not slots:
             cancel=line(frame,reader,(482,903,542,945),.90)
             if cancel=='取消':
@@ -2087,7 +2157,8 @@ class Jaden:
             current=np.asarray(frame.crop((x-19,y-19,x+19,y+19)),dtype=np.int16)
             if np.abs(current-portrait).mean()>10:return None
             if not circle or is_circle(line(frame,reader,(584,232,980,268),.74)):
-                self.effect=self.cyclone_target=self.disruption_context=None
+                self.effect=self.cyclone_target=self.disruption_context=self.cyclone_cast=None
+                self.cyclone_pair=False
                 self.state='scan'
                 return px(811,901),'确认干扰目标'
             if time.monotonic()-self.action_time<.45:return None
@@ -2656,7 +2727,12 @@ class Jaden:
             title=self._weak_fusion(frame,reader,ready)
             if title:return title,ok
         command=_picker_heading(frame,reader)
-        if not command:return None
+        if not command:
+            fallback=(self._cyclone_warm_heading(frame,reader,ready)
+                      if step=='你行动步骤' and self.effect=='cyclone' else None)
+            if not fallback:return None
+            if not ready:self.cyclone_pair=True
+            return fallback,ok
         kind,title=command
         if self.effect:
             if self.effect=='cyclone' and kind=='destroy':
@@ -3588,6 +3664,8 @@ class Jaden:
                 self.disruption_tried.clear()
                 self.cyclone_ready=False
                 self.cyclone_target=None
+                self.cyclone_cast=(turn,time.monotonic()) if name=='cyclone' else None
+                self.cyclone_pair=False
                 return px(754,715),'发动'+('月之书' if name=='book' else '旋风')
             if action=='set':
                 set_terms=('放置','盖放','覆盖','覆蓋','放盖','放蓋')
