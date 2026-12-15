@@ -1136,6 +1136,13 @@ def _fusion_prompt(frame,reader,source,*,confirming=False):
             and re.fullmatch(cues+r'。?(?:K|TK|ATK)',wide)):
         return all(line(frame,reader,(482,538,bound,570),.90)==expected
                    for bound in (end,724))
+    # The zoomed field also exposes two attackers (e.g. 1900TK900). Both
+    # old crops include part of the first value. Read just the full command
+    # twice, including the stop on the shifted crop, only for a bound pick.
+    if (confirming and source=='fusion'
+            and re.fullmatch(cues+r'。?[0-9]{3,5}A?TK[0-9]{3,5}',wide)):
+        return (line(frame,reader,(482,538,624,570),.95)==cues
+                and line(frame,reader,(485,540,626,569),.90)==expected)
     # Both readings must agree on the action, object and destination. Historic
     # wide crops include a stray # or TK45 / ATK90 beyond the sentence.
     if not re.fullmatch(cues+r'(?:[^\w]{0,5}|。A?TK[0-9]{1,5})',wide):return False

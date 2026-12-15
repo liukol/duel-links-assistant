@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -190,6 +193,53 @@ class ContactGardnaTests(unittest.TestCase):
         self.text[482,538,881,570]=title+'TK'
         self.assertEqual(self.modal()[1],'确认选择')
         self.assertIsNone(self.modal())
+
+    def test_double_atk_overlay_needs_two_exact_crops_and_bound_fusion(self):
+        prompt='选择卡送去墓地'
+        wide=(482,538,881,570)
+        first=(482,538,624,570)
+        shifted=(485,540,626,569)
+        self.text.update({wide:prompt+'1900TK900',first:prompt,shifted:prompt+'。'})
+        with patch.object(orb,'line',side_effect=lambda f,r,box,c:self.text.get(box,'')):
+            self.assertTrue(orb._fusion_prompt(self.im,None,'fusion',confirming=True))
+            self.assertFalse(orb._fusion_prompt(self.im,None,'fusion'))
+            for source in ('instant','poly','extra'):
+                self.assertFalse(orb._fusion_prompt(self.im,None,source,confirming=True))
+            for box,wrong in [(wide,'选择卡送去对方墓地1900TK900'),
+                              (wide,prompt+'1900TK900改为除外'),(wide,prompt+'1900'),
+                              (first,'选择卡除外'),(first,''),(shifted,'选择卡送回牌组。'),
+                              (shifted,prompt)]:
+                with self.subTest(box=box,wrong=wrong),patch.dict(self.text,{box:wrong}):
+                    self.assertFalse(orb._fusion_prompt(self.im,None,'fusion',confirming=True))
+
+    @unittest.skipUnless(os.environ.get('JADEN_FIELD_MOLE_ARCHIVE'),'optional saved Zane duel')
+    def test_selected_field_mole_under_two_atk_values_in_real_earth_route(self):
+        from duel_assist import OCRReader
+        reader=OCRReader()
+        root=Path(os.environ['JADEN_FIELD_MOLE_ARCHIVE'])
+
+        def read(name):
+            reader.begin_frame()
+            with Image.open(root/f'{name}.png') as src:return src.convert('RGB')
+
+        game=orb.OrbSession(None,{'deck':{'manual_profile':None}},
+                            SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+        game.stage='match'
+        bot=game.turns=orb.Jaden(None,production_routes=True)
+        self.assertTrue(bot.observe_deck(read('001')))
+        bot.begin(3)
+        bot.summoned=True
+        for i,label in enumerate(('选择手牌 · fusion','发动新宇结合','选择高亮空位',
+                                  '跳过决斗对白','跳过卡片展示','选择融合怪兽 · earth',
+                                  '确认选择','选择融合素材 · neos','确认选择','选择融合素材 · mole'),40):
+            self.assertEqual(game.step(read(f'{i:03}'),reader)[1],label)
+        self.assertEqual(bot.fusion_pick[1:6],('fusion','mole',545,638,'field'))
+        selected=read('wait-2')
+        self.assertFalse(orb._fusion_prompt(selected,reader,'fusion'))
+        self.assertEqual(game.step(selected,reader),(orb.px(811,901),'确认选择'))
+        self.assertEqual(bot.materials,['neos','mole'])
+        self.assertFalse(bot.waiting)
+        self.assertIsNone(game.step(read('wait-2'),reader))
 
     def test_same_name_other_source_or_different_art_cannot_confirm(self):
         self.text[25,550,352,588]='元素一英雄勇猛新宇侠'
