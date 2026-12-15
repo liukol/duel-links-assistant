@@ -1207,6 +1207,123 @@ def _picker_heading(frame,reader):
     return None
 
 
+class _FusionRetry:
+    """A short-lived receipt, not a second pick or a second material commit."""
+
+    @classmethod
+    def arm(cls,bot,frame,reader,confirm):
+        from duel_layout_evidence import opaque_picker_rails
+        pick=bot.fusion_pick
+        if (not pick or bot.resume_grid or (bot.routes and bot.routes.active)
+                or not opaque_picker_rails(frame) or _picker_ready(frame) is not confirm):
+            return None
+        turn,source,key,x,y,_,_,target=pick
+        if (target not in ('brave','earth','knight') or turn!=bot.observed_turn
+                or not _fusion_prompt(frame,reader,'extra' if key==target else source,
+                                      confirming=confirm and key!=target)):
+            return None
+        if not confirm and not cls._previous(frame,reader,source,key,target):return None
+        return cls(pick,confirm,frame)
+
+    @staticmethod
+    def _previous(frame,reader,source,key,target):
+        if key==target:
+            names={'fusion':('新宇结合','新宇融合'),'instant':('奇迹接触',),'poly':('奇迹结合','奇迹融合')}
+            return line(frame,reader,(25,550,152,588),.90) in names[source]
+        previous=target if key=='neos' else 'neos'
+        return line(frame,reader,(25,550,352,588),.90) in _FUSION_NAMES[previous]
+
+    @staticmethod
+    def _grid(frame):
+        # Keep occupied slots, not a hash of the animated mat. A shifted row
+        # of identical copies must not revive the previous grid's receipt.
+        slots={}
+        for y in (638,757):
+            for x in (545,652,759,866,973,1080):
+                side=card_side(frame,x,y)
+                if side or _selected_own_slot(frame,x,y):
+                    slots[x,y]=(side,_material_zone(frame,x,y),_fusion_art(frame,x,y))
+        return slots
+
+    def __init__(self,pick,confirm,frame):
+        self.pick=pick
+        self.confirm=confirm
+        self.grid=self._grid(frame)
+        self.sent=time.monotonic()
+        self.seen=self.resent=None
+        self.reverted=False
+
+    def _same(self,frame,reader):
+        turn,source,key,x,y,zone,art,target=self.pick
+        extra=key==target
+        if (large_card(frame) or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(973,61,1050,103),.80)!=f'回合{turn}'
+                or not _fusion_prompt(frame,reader,'extra' if extra else source,
+                                      confirming=self.confirm and not extra)
+                or (line(frame,reader,(745,882,883,927),.75)!='确认'
+                    and line(frame,reader,(758,884,868,925),.75)!='确认')
+                or _material_zone(frame,x,y)!=zone or np.abs(_fusion_art(frame,x,y)-art).mean()>4):
+            return False
+        level=line(frame,reader,(x+3,y-55,x+20,y-32),.90)
+        if not level and zone=='hand':level=line(frame,reader,(x+3,y-56,x+20,y-33),.90)
+        if level!=('7' if extra else _BRAVE_LEVELS[key]):return False
+        grid=self._grid(frame)
+        if grid.keys()!=self.grid.keys() or (x,y) not in grid:return False
+        for slot,(side,origin,portrait) in grid.items():
+            old_side,old_zone,old_art=self.grid[slot]
+            if side!=old_side or origin!=old_zone or np.abs(portrait-old_art).mean()>4:return False
+        marked=[slot for slot in grid if _selected_own_slot(frame,*slot)]
+        if self.confirm:
+            if (marked!=[(x,y)] or grid[x,y][0]=='enemy' or not _fusion_name(frame,reader,key)):
+                return False
+        elif marked or grid[x,y][0]!='own' or not self._previous(frame,reader,source,key,target):
+            return False
+        return [k for k,(u,v) in card_matches(frame,extra=extra)
+                if abs(u*1626-x)<=3 and abs(v*971-y)<=3]==[key]
+
+    def tick(self,bot,frame,reader):
+        from duel_layout_evidence import opaque_picker_rails
+        turn,source,key,x,y,_,_,target=self.pick
+        expected=[] if key==target else ['neos'] if key=='neos' else ['neos',key]
+        if (not turn or bot.turn!=turn or bot.observed_turn!=turn or bot.state!='scan'
+                or bot.fusion_type!=target or bot.fusion_source!=source or bot.materials!=expected
+                or bot.contact!=(source=='instant') or (bot.fusion_turn==turn)!=(source=='fusion')
+                or bot.effect or bot.chain_choice or bot.discard or bot.search_retry or bot.resume_grid
+                or (bot.routes and bot.routes.active) or bot.waiting==self.confirm
+                or bot.fusion_pick is not (None if self.confirm else self.pick)
+                or not opaque_picker_rails(frame)):
+            bot.fusion_retry=None
+            return False  # The next step belongs to the normal state machine.
+        ready=_picker_ready(frame)
+        if (self.confirm and ready is False
+                and _fusion_prompt(frame,reader,'extra' if key==target else source)
+                and self._previous(frame,reader,source,key,target)):
+            # A delayed pre-selection frame is not permission to start over.
+            # The real next material has a different previous-card heading.
+            if not self.reverted:
+                logging.warning('fusion-retry: 确认后重现旧灰底，禁止重选，请复核 turn=%s key=%s',turn,key)
+                self.reverted=True
+            return None
+        if ready is not self.confirm:
+            bot.fusion_retry=None
+            return False
+        if not self._same(frame,reader):
+            bot.fusion_retry=None
+            return None  # A conflict cancels retry eligibility, never the original pick.
+        if self.reverted:return None
+        now=time.monotonic()
+        if now-self.sent>7 or (self.resent is not None and now-self.resent>=2):
+            logging.warning('fusion-retry: 请接手，原界面未变化 turn=%s key=%s confirm=%s',turn,key,self.confirm)
+            bot.fusion_retry=None
+            return None
+        if self.seen is None:self.seen=now
+        if self.resent is not None or now-self.sent<1.5 or now-self.seen<.20:return None
+        self.resent=now
+        logging.info('fusion-retry: 同格复核后仅补发一次 turn=%s key=%s confirm=%s',turn,key,self.confirm)
+        if self.confirm:return px(811,901),'复核后重试确认 · '+key
+        return px(x,y),'复核后重选同一实体 · '+key
+
+
 class Jaden:
     """Prioritise mandatory choices over hand actions, including after a restart."""
     def __init__(self,profile,*,production_routes=False):
@@ -1238,6 +1355,7 @@ class Jaden:
         self.contact=False
         self.brave_proof=None
         self.fusion_pick=None
+        self.fusion_retry=None
         self.resume_grid=()
         self.waiting=False
         self.search_retry=None
@@ -1272,6 +1390,7 @@ class Jaden:
         self.contact=False
         self.brave_proof=None
         self.fusion_pick=None
+        self.fusion_retry=None
         self.resume_grid=()
         self.twin_bounce=False
         self.alt_retry=None
@@ -1573,6 +1692,7 @@ class Jaden:
         self.brave_proof=None
         if strict and key=='neos' and (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader):
             self.brave_proof=('neos',turn,source)
+        self.fusion_retry=_FusionRetry.arm(self,frame,reader,True)
         if self.routes:self.routes.receipt(self.fusion_pick)
         self.fusion_pick=None
         self.resume_grid=()
@@ -1870,6 +1990,9 @@ class Jaden:
             result=secondary.tick(self,frame,reader)
             if result is not False:return result
         if secondary and secondary.guard_grid(self,frame,reader):return None
+        if self.fusion_retry is not None:
+            retry=self.fusion_retry.tick(self,frame,reader)
+            if retry is not False:return retry
         if self.goal_sample is not None and (self.fusion_pick or self.waiting or not phase_visible(frame)
                 or blue_ratio(frame,(500,540,1140,566))>.50):
             self.goal_sample=None
@@ -2388,6 +2511,7 @@ class Jaden:
                     self.waiting=True
                     return choice
                 self.waiting=True
+                if self.fusion_pick:self.fusion_retry=_FusionRetry.arm(self,frame,reader,False)
                 return pos,label+' · '+name
         # First occupied cell of a required choice, restricted to the duel overlay.
         if label in ('选择融合怪兽','选择融合素材'):
@@ -3050,6 +3174,7 @@ class OrbSession:
             # Missing OCR must not send a bound fusion page to generic OK.
             if not turn:
                 from duel_layout_evidence import picker_rails
+                if getattr(self.turns,'fusion_retry',None):self.turns.fusion_retry=None
                 if secondary and secondary.busy:
                     modal=self.turns.modal(frame,r)
                     if modal is not False:return modal
