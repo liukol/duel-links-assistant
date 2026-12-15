@@ -636,6 +636,31 @@ def _bright_backrow_slot(frame,occupied):
     if candidates:return max(candidates)[-1]
 
 
+def _neos_floor(frame,x,y):
+    return np.asarray(frame.crop((x-18,y-35,x+18,y+35)),dtype=np.int16)
+
+
+def _neos_glow(frame,x,y,before):
+    """Require the same exposed floor, both side rails and both ends."""
+    tile=np.asarray(frame.crop((x-47,y-63,x+47,y+63)),dtype=np.int16)
+    r,g,b=tile.transpose(2,0,1)
+    gold=(r>203)&(g>188)&(b<r-31)
+    # Rear row: DEF text above the slot obscures all but the left cap.
+    # Front row: the crossing washes out the side rails, not the gold caps.
+    rear=y==680
+    cap=gold[:22,9:33] if rear else gold[:22,23:71]
+    if ((cap.mean(axis=1)>.75).sum()<7
+            or (gold[-22:,23:71].mean(axis=1)>.75).sum()<7):return False
+    rails=gold if rear else gold|((r>231)&(g>226)&(b<=r)&(b<=g+2))
+    paired=(rails[23:103,:25].sum(axis=1)>=6)&(rails[23:103,-25:].sum(axis=1)>=6)
+    if paired.mean()<.85 or rails[28:98,29:65].mean()>.06:return False
+    now=_neos_floor(frame,x,y)
+    if ((now.max(axis=2)<75).mean()>.03 or np.abs(now-before).mean()>12
+            or (np.abs(np.diff(now.mean(axis=2),axis=1))>25).mean()>.11):return False
+    a,b=before.mean(axis=2).ravel(),now.mean(axis=2).ravel()
+    return a.std()>10 and b.std()>10 and np.corrcoef(a,b)[0,1]>.93
+
+
 def _backrow_backs(frame):
     """Visible upright card backs in our three spell/trap zones, not menu portraits."""
     if frame is None:return set()
@@ -1552,6 +1577,7 @@ class Jaden:
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
+        self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.interrupt_aliases=()
         self.verified_discard_budget=0
@@ -1596,6 +1622,7 @@ class Jaden:
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
+        self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.attacked.clear()
         self.menu_attempts={}
@@ -1677,6 +1704,44 @@ class Jaden:
               if abs(u-point[0])*1626<=12 and abs(v-point[1])*971<=32]
         if hand!=[name]:return None
         return px(x,680),'选择高亮空位'
+
+    def _bound_neos_slot(self,frame,reader):
+        # A failed generic placement may only be recovered immediately after
+        # this particular spell activation or its confirmed Brave position.
+        if not self.pending_neos_slot or not self.neos_floor:return False
+        kind,sent=self.pending_neos_slot
+        turn,point,rear,front=self.neos_floor
+        if (self.turn!=turn or self.observed_turn!=turn or self.fusion_turn!=turn
+                or self.fusion_source!='fusion' or self.target!=('fusion','fusion')
+                or self.hand_point!=point or self.state!='scan' or self.contact
+                or self.effect or self.chain_choice or self.discard or self.waiting
+                or self.fusion_pick or self.pending_trap_hand_count is not None
+                or self.pending_set_slot or time.monotonic()-sent>15):
+            self.pending_neos_slot=None
+            return False
+        if frame is None or frame.size!=(1626,971) or large_card(frame):return False
+        if kind=='spell':
+            if self.fusion_type or self.materials or not _neos_glow(frame,709,680,rear):return False
+            if (line(frame,reader,(25,550,152,588),.90)!='新宇结合'
+                    or line(frame,reader,(715,307,920,339),.90)!='选择“新宇结合”的状态。'
+                    or not re.fullmatch('[0-9]{3,4}',line(frame,reader,(694,615,760,638),.90))):return None
+            hand=[key for key,(u,v) in card_matches(frame,True)
+                  if abs(u-point[0])*1626<=12 and abs(v-point[1])*971<=32]
+            if hand!=['fusion']:return None
+            slot=(709,680)
+        elif kind=='brave':
+            if (self.fusion_type!='brave' or self.materials!=['neos','gardna']
+                    or not _neos_glow(frame,813,566,front)):return False
+            name=line(frame,reader,(25,550,352,588),.90)
+            if (name not in _FUSION_NAMES['brave']
+                    or line(frame,reader,(650,307,970,337),.90)!=f'选择“{name}”的状态。'):return None
+            slot=(813,566)
+        else:return False
+        if (line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+                or _backrow_backs(frame)!={813}
+                or {pos for _,pos in field_stats(frame,reader)}!={(714,607),(912,607)}):return None
+        return px(*slot),'选择高亮空位'
 
     def _settle_break(self,frame,hand):
         # Called only on our action screen. The hand fan may expose a previously
@@ -2370,11 +2435,18 @@ class Jaden:
                 if blue_ratio(frame,(718,609,907,650))>.6:
                     self.state='scan'
                     self.position_checked=False
+                    if (self.neos_floor and self.fusion_source=='fusion' and self.fusion_type=='brave'
+                            and self.materials==['neos','gardna'] and not self.waiting and not self.fusion_pick
+                            and line(frame,reader,(25,550,352,588),.90) in _FUSION_NAMES['brave']):
+                        self.pending_neos_slot=('brave',time.monotonic())
                     return px(813,631),'确认攻击表示'
                 return px(705,484),'选择攻击表示'
             zone=placement(frame,reader)
             if zone is False:zone=self._bright_set_placement(frame,reader)
-            if zone:self.pending_set_slot=None
+            if zone is False:zone=self._bound_neos_slot(frame,reader)
+            if zone:
+                if self.pending_neos_slot and self.pending_neos_slot[0]=='brave':self.neos_floor=None
+                self.pending_set_slot=self.pending_neos_slot=None
             if zone and self.pending_trap_hand_count is not None and zone[0][1]==px(813,680)[1]:
                 self.trap_zone=round(zone[0][0]*1626)
             if zone is not False:return zone
@@ -3034,6 +3106,10 @@ class Jaden:
                 self.fusion_source='fusion'
                 self.earth_checked=False
                 self.fusion_turn=turn
+                if (self.neos_floor and title=='新宇结合' and label=='发动效果'
+                        and line(frame,reader,(584,232,728,268),.90)=='新宇结合'):
+                    self.pending_neos_slot=('spell',time.monotonic())
+                else:self.neos_floor=self.pending_neos_slot=None
                 if self.routes:self.routes.activate(turn,name)
                 return px(754,715),'发动新宇结合'
             if (action=='support' and '发动' in label and named_quick_spell(name,title)
@@ -3411,6 +3487,10 @@ class Jaden:
                 if action=='support' and name=='cyclone' and not self.cyclone_ready:continue
                 self.target=action,name
                 self.hand_point=point
+                self.neos_floor=self.pending_neos_slot=None
+                if (self.target==('fusion','fusion') and turn>1 and self.observed_turn==turn
+                        and frame is not None and frame.size==(1626,971) and reader is not None):
+                    self.neos_floor=(turn,point,_neos_floor(frame,709,680),_neos_floor(frame,813,566))
                 self.state='hand'
                 self.action_time=time.monotonic()
                 self.tried.add(name)
