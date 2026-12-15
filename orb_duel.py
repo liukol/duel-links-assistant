@@ -1073,6 +1073,13 @@ def _horizontal_back(frame,x):
     return cv2.GaussianBlur(cv2.cvtColor(tile,cv2.COLOR_RGB2GRAY),(5,5),1.)
 
 
+def _attacking_sword(frame,x,y):
+    icon=np.asarray(frame.crop((x-42,y-97,x-14,y-71)),dtype=np.int16)
+    r,g,b=icon.transpose(2,0,1)
+    return ((icon.min(axis=2)>185).mean()>=.12
+            and ((b-r>35)&(r<90)&(g<115)&(b>55)).mean()>=.13)
+
+
 def _paired_set_targets(frame,reader,attacker,power,turn,menu=None):
     import cv2
     x,y=attacker
@@ -1091,10 +1098,7 @@ def _paired_set_targets(frame,reader,attacker,power,turn,menu=None):
         if (visible.std()<8 or menu[3].std()<20
                 or np.corrcoef(visible.ravel(),menu[3].ravel())[0,1]<.95):return False
     # Bind the attack to the same lane; two allies can have identical ATK.
-    icon=np.asarray(frame.crop((x-42,y-97,x-14,y-71)),dtype=np.int16)
-    r,g,b=icon.transpose(2,0,1)
-    if (icon.min(axis=2)>185).mean()<.12 or ((b-r>35)&(r<90)&(g<115)&(b>55)).mean()<.13:
-        return False
+    if not _attacking_sword(frame,x,y):return False
     if any(field_stats(frame,reader,True)) or any(enemy_defenders(frame,reader,())):return False
     a,b=(_horizontal_back(frame,mid) for mid in (545,652))
     if a is None or b is None or cv2.matchTemplate(a,b,cv2.TM_CCOEFF_NORMED)[0,0]<.95:return False
@@ -2431,6 +2435,36 @@ class Jaden:
         if ready and not self._same_panel_pick(frame,reader,kind):return None
         return title,ok
 
+    def _ambiguous_attack_back(self,frame,reader,legal):
+        # Called only after target_slot failed. Two identical portraits can
+        # represent a winning and a losing battle. Never guess their order.
+        from duel_layout_evidence import opaque_picker_rails
+        if (not self.turn or self.turn!=self.observed_turn or reader is None
+                or self.state not in ('attack_target','battle') or not self.pending_attacker
+                or self.pending_attacker not in self.attacked or not self.menu_attempts.get(self.pending_attacker)
+                or self.waiting or self.panel_pick or self.effect or self.chain_choice or self.discard
+                or self.auto_target or self.alt_retry or self.bounce or self.planned_defense
+                or self.fusion_pick or self.search_retry or not self.planned_defender
+                or not 1.5<=time.monotonic()-self.action_time<15
+                or legal!=[(545,639),(652,639)] or not opaque_picker_rails(frame)
+                or _picker_ready(frame) is not False or large_card(frame)):return False
+        x,y=self.pending_attacker
+        if (blue_ratio(frame,(482,903,542,945))<.75
+                or line(frame,reader,(487,904,539,944),.90)!='←'
+                or _picker_heading(frame,reader)!=('attack','选择怪兽为攻击对象。')
+                or line(frame,reader,(745,882,883,927),.90)!='确认'
+                or line(frame,reader,(921,101,1067,127),.90)!='你战斗步骤'
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{self.turn}'
+                or line(frame,reader,(x-48,y-12,x+48,y+12),.90)!=f'ATK{self.attack_power}'
+                or not _attacking_sword(frame,x,y)
+                or any(_selected_enemy(frame,*p) or _picker_marked(frame,*p,'enemy') for p in legal)):
+            return False
+        foes=sorted(field_stats(frame,reader,True))
+        if (len(foes)!=2 or foes[0][1]!=self.planned_defender
+                or not foes[0][0]<self.attack_power<=foes[1][0]):return False
+        a,b=(_fusion_art(frame,*p) for p in legal)
+        return min(a.std(),b.std())>20 and np.corrcoef(a.ravel(),b.ravel())[0,1]>.97
+
     def _blocked_defense_replay(self,frame,reader):
         """Veto only our already-declared attack after a fresh defense summon."""
         if (frame is None or frame.size!=(1626,971) or reader is None
@@ -2937,9 +2971,17 @@ class Jaden:
                 if bounce or getattr(self,'attack_power',0)>=1800:
                     return self._remember_panel(frame,px(*legal[0]),'attack','攻击唯一可选暗牌',guarded)
             if time.monotonic()-getattr(self,'action_time',0)>=1.5:
-                if line(frame,reader,(482,903,542,945),.62)=='取消':
+                back=line(frame,reader,(482,903,542,945),.62)
+                if back=='取消':
                     self.state='battle'
                     return self._cancel_panel('取消未核实的攻击目标')
+                if back=='←' and self._ambiguous_attack_back(frame,reader,legal):
+                    # Consume this declaration only. A delayed picker cannot
+                    # send another Back; other attackers remain available.
+                    self.state='battle'
+                    self.pending_attacker=self.planned_defender=self.left_attack_menu=None
+                    self.attack_power=0
+                    return self._cancel_panel('取消攻击 · 同图目标无法区分')
             return None
         # Neos Fusion can still obscure the centre of an otherwise ready grid.
         # Give the overlay at most two reads; never relax the portrait, level
