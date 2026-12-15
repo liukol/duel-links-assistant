@@ -1581,12 +1581,74 @@ class _FusionRetry:
         return px(x,y),'复核后重选同一实体 · '+key
 
 
+class _ClosedContact:
+    """One scan only: the raised Contact can briefly match Neos Fusion."""
+    @classmethod
+    def capture(cls,bot,frame,reader,turn,title,label):
+        if (not bot.routes or not bot.routes.approved or bot.observed_turn!=turn
+                or bot.target!=('fusion','instant') or bot.fusion_turn==turn
+                or not bot.hand_point or bot.waiting or bot.effect or bot.chain_choice or bot.discard
+                or not 0<=time.monotonic()-bot.action_time<5 or reader is None
+                or frame is None or frame.size!=(1626,971) or phase_visible(frame)
+                or title!='奇迹接触' or label not in ('放','#放')):return None
+        # Only the witnessed two-card fan. The other copy must already have
+        # been inspected, not merely look like the card we just opened.
+        x=round(bot.hand_point[0]*1626)
+        old=bot.rejected_hand.get('instant',())
+        if len(old)!=1:return None
+        other=round(old[0][0]*1626)
+        if (abs(min(x,other)-727)>3 or abs(max(x,other)-815)>3
+                or any(abs(p[1]*971-903)>3 for p in (bot.hand_point,old[0]))
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
+                or line(frame,reader,(25,550,152,588),.95)!='奇迹接触'
+                or line(frame,reader,(584,232,728,268),.95)!='奇迹接触'
+                or line(frame,reader,(770,732,858,778),.95)!='放置'
+                or line(frame,reader,(766,735,854,768),.95)!='放置'
+                or line(frame,reader,(844,733,928,778),.55)):return None
+        seen=card_matches(frame,True)
+        if (len(seen)!=1 or seen[0][0]!='instant' or abs(seen[0][1][0]*1626-other)>3
+                or abs(seen[0][1][1]*971-903)>3):return None
+        return cls(frame,turn,x,other)
+
+    def __init__(self,frame,turn,x,other):
+        self.turn,self.sent,self.x,self.other=turn,time.monotonic(),x,other
+        self.art=np.asarray(frame.crop((780,547,847,614)))
+        self.neighbour=np.asarray(frame.crop((other-13,889,other+16,916)),dtype=np.int16)
+        self.log=np.asarray(frame.crop((1161,678,1585,898)))
+
+    def duplicate(self,frame,reader,turn,hand):
+        if (turn!=self.turn or not 0<=time.monotonic()-self.sent<4
+                or frame is None or frame.size!=(1626,971) or reader is None
+                or len(hand)!=2 or sorted(k for k,_ in hand)!=['fusion','instant']
+                or not phase_visible(frame) or line(frame,reader,(25,550,152,588),.95)!='奇迹接触'
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'):return None
+        x,other=self.x,self.other
+        alias,neighbour=dict(hand)['fusion'],dict(hand)['instant']
+        if (abs(alias[0]*1626-x)>9 or abs(alias[1]*971-912)>4
+                or abs(neighbour[0]*1626-other)>3 or abs(neighbour[1]*971-903)>3
+                or self.log.std()<30 or not np.array_equal(self.log,np.asarray(frame.crop((1161,678,1585,898))))
+                or self.neighbour.std()<20 or np.abs(self.neighbour-np.asarray(
+                    frame.crop((other-13,889,other+16,916)))).mean()>2):return None
+        # Independently read the raised fan and match the exact menu portrait.
+        lifted=card_matches(frame.crop((0,-16,1626,955)),True)
+        if (len(lifted)!=2 or any(k!='instant' for k,_ in lifted)
+                or not any(abs(u*1626-x)<=3 and abs(v*971-901)<=3 for _,(u,v) in lifted)
+                or not any(abs(u*1626-other)<=3 and abs(v*971-919)<=3 for _,(u,v) in lifted)):return None
+        import cv2
+        roi=np.asarray(frame.crop((x-40,845,x+40,926)))
+        if self.art.std()>25 and cv2.matchTemplate(roi,self.art,cv2.TM_CCOEFF_NORMED).max()>.90:
+            logging.info('fusion-probe: turn=%s 奇迹接触同格回弹，仅本次跳过误标 fusion x=%s',turn,x)
+            return alias
+
+
 class Jaden:
     """Prioritise mandatory choices over hand actions, including after a restart."""
     def __init__(self,profile,*,production_routes=False):
         self.p=profile
         default='1' if production_routes else '0'
         self.goal_live=os.environ.get('JADEN_FUSION_GOAL_LIVE',default)=='1'
+        self.closed_contact=None
         self.routes=None
         if self.goal_live and os.environ.get('JADEN_FUSION_ROUTES',default)=='1':
             from jaden_routes import Routes
@@ -1679,6 +1741,7 @@ class Jaden:
         self.tried.clear()
         self.hand_point=None
         self.rejected_hand={}
+        self.closed_contact=None
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
@@ -3202,6 +3265,7 @@ class Jaden:
 
     def step(self,frame,reader,top,turn):
         if self.turn!=turn:self.begin(turn)
+        closed,self.closed_contact=self.closed_contact,None
         previous,self.goal_sample=self.goal_sample,None
         if '抽' in top:
             if phase_visible(frame):return None
@@ -3400,6 +3464,8 @@ class Jaden:
             self.selected_trap=None
             if self.routes and action=='fusion':self.routes.offer=None
             if self.hand_point is not None:
+                if action=='fusion' and name=='instant' and top=='你行动步骤':
+                    self.closed_contact=_ClosedContact.capture(self,frame,reader,turn,title,label)
                 self.rejected_hand.setdefault(name,[]).append(self.hand_point)
                 self.tried.discard(name)
                 self.hand_point=None
@@ -3623,7 +3689,11 @@ class Jaden:
                     self.action_time=time.monotonic()
                     return px(x,y-47),'检查大地新宇侠效果'
         if hand is None:hand=card_matches(frame,True)
+        duplicate=None
+        if closed and goal_ready and self.target==('fusion','instant') and self.hand_point is None:
+            duplicate=closed.duplicate(frame,reader,turn,hand)
         def untried_copy(name,point):
+            if name=='fusion' and point==duplicate:return False
             return all(abs(point[0]-old[0])>.016 for old in self.rejected_hand.get(name,()))
         # The fixed character skill triggers automatically at the start of Main.
         # Neos Fusion restricts further special summons. Normal summon first.
