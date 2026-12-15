@@ -201,14 +201,18 @@ class PolyPairArchive(unittest.TestCase):
         stem=f'{n:03d}' if isinstance(n,int) else n
         with Image.open(self.root/(stem+'.png')) as im:return im.convert('RGB')
 
-    def pick(self):
+    def game_at(self,turn):
         g=ui.OrbSession(None,{'deck':{'manual_profile':None}},
                         SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
         g.stage='match'
         j=g.turns=ui.Jaden(None,production_routes=True)
         self.assertTrue(j.observe_deck(self.read(1)))
-        j.begin(4)
+        j.begin(turn)
         j.position_checked=True
+        return g,j
+
+    def pick(self):
+        g,j=self.game_at(4)
         self.assertEqual(g.step(self.read(57),self.reader),(ui.px(771,899),'选择手牌 · poly'))
         self.assertEqual(set(j.open_zones[4]),{704,813})
         self.assertIsNone(j.landing)
@@ -228,7 +232,7 @@ class PolyPairArchive(unittest.TestCase):
             self.assertFalse(lane.lit_vacancy(f,704,635,j.open_zones[4][704]))
             self.assertIn(('fusion',ui.px(769,905)),ui.card_matches(f,True))
             self.assertEqual(g.step(f,self.reader),(ui.px(709,680),'选择高亮空位'))
-            self.assertIsNone(j.poly_back)
+            self.assertIsNone(j.rear_pair_back)
             self.assertIsNone(g.step(self.read('wait-2-after-058'),self.reader))
             if stem=='wait-2':
                 for n,cmd in enumerate(('跳过决斗对白','跳过卡片展示','不追加连锁',
@@ -275,3 +279,66 @@ class PolyPairArchive(unittest.TestCase):
             g.step(menu,self.reader)
         self.assertIsNone(j.landing)
         self.assertIsNone(g.step(self.read('wait-2'),self.reader))
+
+    def book_pick(self):
+        g,j=self.game_at(8)
+        for index,label in enumerate(('选择手牌 · alias','收起卡片','选择手牌 · instant',
+                                      '收起卡片','选择手牌 · book'),165):
+            if index in (166,168):
+                # Reproduce the saved command-to-menu elapsed time, not
+                # the speed at which the files happen to be decoded.
+                j.action_time=ui.time.monotonic()-(1.72 if index==166 else 1.04)
+            self.assertEqual(g.step(self.read(index),self.reader)[1],label)
+        self.assertEqual(j.hand_point,ui.px(771,899))
+        self.assertEqual(set(j.open_zones[4]),{704,813})
+        return g,j
+
+    def test_real_book_set_pair_with_raised_print_and_tight_turn(self):
+        for stem in ('wait-8','wait-8-after-170'):
+            g,j=self.book_pick()
+            self.assertEqual(g.step(self.read(170),self.reader)[1],'盖放 · book')
+            self.assertEqual(j.pending_set_slot[:4],(8,'book',j.hand_point,{917}))
+            f=self.read(stem)
+            self.assertFalse(ui._raised_portrait(f,'book',j.hand_point))
+            self.assertEqual(ui.line(f,self.reader,(973,61,1050,103),.90),'')
+            self.assertEqual(g.step(f,self.reader),(ui.px(709,680),'选择高亮空位'))
+            self.assertIsNone(j.rear_pair_back)
+            self.assertIsNone(j.pending_set_slot)
+            self.assertIsNone(g.step(self.read('wait-8-after-170'),self.reader))
+
+    def test_book_pair_refuses_activation_wrong_print_right_back_and_turn(self):
+        g,j=self.book_pick()
+        j.target=('support','book')
+        self.assertEqual(g.step(self.read(170),self.reader)[1],'发动月之书')
+        self.assertIsNone(j.landing)
+        self.assertIsNone(g.step(self.read('wait-8'),self.reader))
+
+        g,j=self.book_pick()
+        self.assertEqual(g.step(self.read(170),self.reader)[1],'盖放 · book')
+        f=self.read('wait-8-after-170')
+        wrong=f.copy()
+        rect=(645,788,952,971)
+        wrong.paste(self.read('wait-2').crop(rect),rect)
+        shifted=f.copy()
+        shifted.paste(f.crop((903,645,939,715)),(899,645))
+        self.assertEqual(ui._backrow_backs(shifted),{917})
+        self.assertGreater(np.abs(ui._neos_floor(shifted,917,680)-j.rear_pair_back).mean(),2)
+        one=f.copy()
+        rect=(650,621,752,745)
+        one.paste(self.read(169).crop(rect),rect)
+        pending=j.pending_set_slot
+        for bad in (wrong,shifted,one):
+            self.reader.begin_frame()
+            now=ui.time.monotonic()-.5
+            with patch.object(j,'landing',('book','月之书',now+.1)), \
+                 patch.object(j,'pending_set_slot',(*pending[:4],now)), \
+                 patch.object(ui,'placement',return_value=(ui.px(917,680),'选择高亮空位')), \
+                 patch.object(j,'_bright_set_placement') as fallback:
+                self.assertIsNone(g.step(bad,self.reader))
+                fallback.assert_not_called()
+        self.reader.begin_frame()
+        read=ui.line
+        for bad in ((979,63,1043,99),(984,69,1043,97)):
+            with patch.object(ui,'line',side_effect=lambda fr,r,rect,minimum=.82:
+                              '回合9' if rect==bad else read(fr,r,rect,minimum)):
+                self.assertIsNone(g.step(f,self.reader))

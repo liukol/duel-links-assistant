@@ -132,8 +132,8 @@ def lit_vacancy(frame, x, top, before, *, rear_spill=False):
     if core.mean(2).std() < 10:
         return False
     if np.abs(delta[21:-21, 33:63]).mean() > 3:
-        # Only the independently bound pair under Miracle Fusion can use
-        # this check. Yellow spill changes green/blue on these tiles; the
+        # Only the independently bound left/middle rear pair can use this
+        # check. Yellow spill changes green/blue on these tiles; the
         # red-channel floor texture remains in its original position.
         r0 = before[21:-21, 33:63, 0]
         r1 = core[:, :, 0]
