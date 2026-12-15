@@ -3142,7 +3142,43 @@ class Jaden:
                 and line(frame,reader,(1324,731,1498,752),.93) in ('英雄勇猛新宇侠】','英雄勇猛新宇侠]')
                 and line(frame,reader,(1243,811,1360,837),.95)=='放置[月之书]')
 
+    def _expire_fusion_on_opponent_turn(self,frame,reader):
+        """Forget only the previous turn's bound pick, without crediting it."""
+        pick=self.fusion_pick
+        if (not pick or not self.waiting or self.state!='scan'
+                or self.turn is None or pick[0]!=self.turn
+                or self.observed_turn!=self.turn+1
+                or self.effect or self.chain_choice or self.discard
+                or frame is None or frame.size!=(1626,971) or reader is None):
+            return
+        number=f'回合{self.observed_turn}'
+        if not all(line(frame,reader,box,.88)==number
+                   for box in ((973,61,1050,103),(979,63,1043,99))):
+            return
+        top=line(frame,reader,(921,101,1067,127),.88)
+        if (top not in ('对手抽卡步骤','对手准备步骤','对手行动步骤','对手战斗步骤','对手结束步骤')
+                or line(frame,reader,(918,99,1070,129),.88)!=top):
+            return
+        # A transition header does not override visible fusion UI.
+        if any(_fusion_prompt(frame,reader,kind,confirming=confirming)
+               for kind,confirming in (('extra',False),(pick[1],False),(pick[1],True))):
+            return
+        self.fusion_pick=self.fusion_retry=self.fusion_type=self.fusion_source=None
+        self.brave_fade=self.poly_knight_fade=self.contact_earth_fade=None
+        self.brave_proof=self.brave_right_bridge=self.gardna_finish=None
+        self.neos_front=self.brave_center=self.neos_floor=self.pending_neos_slot=None
+        self.open_zones=self.landing=self.rear_pair_back=self.knight_floor=None
+        self.resume_grid=()
+        self.materials=[]
+        self.contact=self.waiting=self.warm_fusion=False
+        self.extra_cover_waits=0
+        self.target=None
+        if self.routes:self.routes.begin()
+        logging.info('fusion-pending: turn=%s expired receipt from turn=%s on verified opponent turn',
+                     self.observed_turn,pick[0])
+
     def modal(self,frame,reader):
+        self._expire_fusion_on_opponent_turn(frame,reader)
         secondary=self.routes.secondary if self.routes else None
         if secondary and secondary.busy:
             result=secondary.tick(self,frame,reader)
