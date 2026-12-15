@@ -1,5 +1,6 @@
 """Match #3 actual selections: post-click portraits relit by the client."""
 import os
+from contextlib import nullcontext
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
@@ -48,8 +49,14 @@ class JoeyConfirmationArchive(unittest.TestCase):
         bot.begin(turn)
         bot.position_checked=bot.summoned=True
         bot.fusion_turn=1
-        for i,label in enumerate(actions):
-            self.assertEqual(self.step(game,self.read(run,start+i),100+i)[1],label)
+        # Retain the unmodified historical Earth transaction to recheck its
+        # confirmation frames. The production decision to select Magma
+        # instead on this same board is tested in test_jaden_magma_armor.
+        policy=(patch('jaden_secondary_goal.blade.observe',return_value=None)
+                if case=='earth' else nullcontext())
+        with policy:
+            for i,label in enumerate(actions):
+                self.assertEqual(self.step(game,self.read(run,start+i),100+i)[1],label)
         return game,bot,self.read(run,stem),self.read(run,stem+f'-after-{start+3:03}'),result
 
     def test_all_real_early_and_late_frames_confirm_once(self):
