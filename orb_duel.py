@@ -1029,13 +1029,23 @@ def _horizontal_back(frame,x):
     return cv2.GaussianBlur(cv2.cvtColor(tile,cv2.COLOR_RGB2GRAY),(5,5),1.)
 
 
-def _paired_set_targets(frame,reader,attacker,power,turn):
+def _paired_set_targets(frame,reader,attacker,power,turn,menu=None):
     import cv2
     x,y=attacker
     if (line(frame,reader,(482,538,703,570),.90)!='选择怪兽为攻击对象。'
             or line(frame,reader,(921,101,1067,127),.90)!='你战斗步骤'
-            or line(frame,reader,(973,61,1050,103),.88)!=f'回合{turn}'
-            or line(frame,reader,(x-49,y-12,x+51,y+14),.85)!=f'ATK{power}'):return False
+            or line(frame,reader,(973,61,1050,103),.88)!=f'回合{turn}'):return False
+    shown=line(frame,reader,(x-49,y-12,x+51,y+14),.85)
+    if shown!=f'ATK{power}':
+        # The second horizontal target covers the ATK prefix in the lower
+        # left lane. Do not borrow a neighbour's power, even if identical.
+        if (shown or attacker!=(714,607) or not menu or menu[:3]!=(turn,attacker,power)
+                or _picker_ready(frame) is not False
+                or line(frame,reader,(704,598,760,618),.93)!=str(power)
+                or line(frame,reader,(708,595,761,619),.90)!=str(power)):return False
+        visible=np.asarray(frame.crop((707,596,758,617)).convert('L'),dtype=float)
+        if (visible.std()<8 or menu[3].std()<20
+                or np.corrcoef(visible.ravel(),menu[3].ravel())[0,1]<.95):return False
     # Bind the attack to the same lane; two allies can have identical ATK.
     icon=np.asarray(frame.crop((x-42,y-97,x-14,y-71)),dtype=np.int16)
     r,g,b=icon.transpose(2,0,1)
@@ -1507,6 +1517,7 @@ class Jaden:
         self.chain_choice=None
         self.discard=False
         self.turn=None
+        self.left_attack_menu=None
         self.state='idle'
         self.target=None
         self.tried=set()
@@ -1589,6 +1600,7 @@ class Jaden:
         self.attacked.clear()
         self.menu_attempts={}
         self.pending_attacker=None
+        self.left_attack_menu=None
         self.shared_attack_memory={}
         self.auto_target=False
         self.closed_wall_detail=False
@@ -2727,10 +2739,13 @@ class Jaden:
                     and self.state in ('attack_target','battle') and not bounce and not defending
                     and self.planned_defender is None and self.pending_attacker in self.attacked
                     and self.observed_turn==self.turn and 3000<=self.attack_power<=9999 and reader is not None
-                    and _paired_set_targets(frame,reader,self.pending_attacker,self.attack_power,self.turn)):
+                    and _paired_set_targets(frame,reader,self.pending_attacker,self.attack_power,
+                                            self.turn,self.left_attack_menu)):
+                strict=guarded or self.left_attack_menu is not None
+                self.left_attack_menu=None
                 self.waiting=True
                 self.action_time=time.monotonic()
-                return self._remember_panel(frame,px(*legal[0]),'attack','选择已核实里守目标',guarded)
+                return self._remember_panel(frame,px(*legal[0]),'attack','选择已核实里守目标',strict)
             if len(legal)==1 and not any(field_stats(frame,reader,True)):
                 # A damaged red edge must not turn either half of a pair into
                 # the legacy single-target fallback.
@@ -3109,6 +3124,7 @@ class Jaden:
                         attack=line(frame,reader,(755,732,871,778),.58)
                     point=px(813,716) if attack in ('攻击','直接攻击') else button(['攻击','直接攻击'],(694,718,937,793))
                 if point:
+                    self.left_attack_menu=None
                     # The previous attacker or chain may have changed the board
                     # between opening this menu and pressing Attack. Re-read the
                     # shared target and our current ATK rather than reusing damage.
@@ -3124,6 +3140,12 @@ class Jaden:
                             self.state='battle'
                             self.menu_attempts[self.pending_attacker]=2
                             return (.69,.5),'收起怪兽菜单 · 共享区攻击不利'
+                        if ((x,y)==(714,607) and self.planned_defender is None and attack=='攻击'
+                                and 3000<=self.attack_power<=9999 and shown==f'ATK{self.attack_power}'
+                                and self.observed_turn==turn and top=='你战斗步骤'
+                                and line(frame,reader,(747,266,884,306),.93)==f'ATK/{self.attack_power}'):
+                            digits=np.asarray(frame.crop((707,596,758,617)).convert('L'),dtype=float)
+                            self.left_attack_menu=(turn,(x,y),self.attack_power,digits)
                     if self.pending_attacker:
                         self.attacked.add(self.pending_attacker)
                     self.state='attack_target'
@@ -3218,6 +3240,7 @@ class Jaden:
                 self.alt_retry=None
                 self.bounce=bounce
                 self.pending_attacker=(x,y)
+                self.left_attack_menu=None
                 self.auto_target=len(enemies)+unread<=1
                 self.menu_attempts[x,y]=self.menu_attempts.get((x,y),0)+1
                 self.action_time=time.monotonic()

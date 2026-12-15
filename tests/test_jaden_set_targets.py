@@ -1,3 +1,6 @@
+import os
+from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -93,3 +96,68 @@ class PairedSetTargets(unittest.TestCase):
         f=self.frame.copy()
         f.paste(f.crop((768,349,858,403)),(865,349))
         self.assertIsNone(self.modal(f))
+
+
+    def test_clipped_power_requires_current_attack_menu_same_lane_and_digits(self):
+        self.j.pending_attacker=(714,607)
+        self.j.attacked={(714,607)}
+        self.j.attack_power=3100
+        self.words.update({(704,598):'3100',(708,595):'3100'})
+        self.frame.paste('white',(672,510,700,515))
+        self.frame.paste((12,24,110),(672,516,700,521))
+        digits=np.arange(21*51,dtype=np.uint8).reshape(21,51)
+        self.frame.paste(Image.fromarray(digits//4).convert('RGB'),(707,596))
+        with patch.object(orb,'_picker_ready',return_value=False):
+            for menu in [None,(4,(714,607),3100,digits),(5,(813,607),3100,digits),
+                         (5,(714,607),3200,digits),(5,(714,607),3100,255-digits)]:
+                self.j.left_attack_menu=menu
+                self.assertIsNone(self.modal())
+            self.j.left_attack_menu=(5,(714,607),3100,digits)
+            for key,value in [((665,595),'ATK7100'),((704,598),'7100'),((708,595),'100')]:
+                with patch.dict(self.words,{key:value}):
+                    self.assertIsNone(self.modal())
+            self.assertEqual(self.modal(),(orb.px(545,639),'选择已核实里守目标'))
+            self.assertTrue(self.j.panel_pick[-1])
+            self.assertIsNone(self.j.left_attack_menu)
+
+
+@unittest.skipUnless(os.environ.get('JADEN_SET_PAIR_ARCHIVE'),'optional Shark double-set battle')
+class SharkSetArchive(unittest.TestCase):
+    def test_left_brave_power_is_partly_hidden_by_second_horizontal_choice(self):
+        from duel_assist import OCRReader
+        reader=OCRReader()
+        root=Path(os.environ['JADEN_SET_PAIR_ARCHIVE'])
+
+        def read(name):
+            reader.begin_frame()
+            with Image.open(root/(name+'.png')) as source:return source.convert('RGB')
+
+        game=orb.OrbSession(None,{'deck':{'manual_profile':None}},
+                            SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+        game.stage='match'
+        bot=game.turns=orb.Jaden(None,production_routes=True)
+        bot.begin(3)
+        self.assertTrue(bot.observe_deck(read('001')))
+        self.assertEqual(game.step(read('058'),reader)[1],'选择己方怪兽 · ATK 3100')
+        self.assertEqual(game.step(read('059'),reader)[1],'发动攻击')
+        self.assertEqual(bot.left_attack_menu[:3],(3,(714,607),3100))
+        f=read('wait-1')
+        self.assertEqual(orb.line(f,reader,(665,595,765,621),.85),'')
+        self.assertFalse(orb._paired_set_targets(f,reader,(714,607),3100,3))
+        self.assertEqual(game.step(f,reader),(orb.px(545,639),'选择已核实里守目标'))
+        bot.action_time=0
+        self.assertIsNone(game.step(read('wait-1'),reader))
+
+        # The archive stops at the gray target grid. Explicitly synthetic
+        # confirmations test the physical slot and card-back receipt.
+        for x in (652,545):
+            reader.begin_frame()
+            ready=f.copy()
+            footer=np.asarray(f.crop((681,876,944,926))).copy()
+            footer[footer.max(axis=2)<135]=(8,100,220)
+            ready.paste(Image.fromarray(footer),(681,876))
+            for edge in (x-53,x+53):
+                ready.paste((186,47,3),(edge-1,616,edge+2,664))
+            self.assertTrue(orb._picker_marked(ready,x,639,'enemy'))
+            expected=(orb.px(811,901),'确认选择') if x==545 else None
+            self.assertEqual(game.step(ready,reader),expected)
