@@ -1249,6 +1249,7 @@ _FUSION_NAMES={'neos':('元素一英雄新宇侠','元素英雄新宇侠'),
               'brave':('元素一英雄勇猛新宇侠','元素英雄勇猛新宇侠'),
               'earth':('元素一英雄大地新宇侠','元素英雄大地新宇侠'),
               'knight':('元素一英雄新宇侠骑士','元素英雄新宇侠骑士')}
+_SECOND_DECK_BRAVE=('deck-alius-pair','deck-alius-set-gardna')
 
 
 def _fusion_name(frame,reader,key):
@@ -2289,7 +2290,7 @@ class Jaden:
                 and _fusion_prompt(frame,reader,'instant')
                 and line(frame,reader,(745,882,883,927),.90)=='确认')
 
-    def _brave_fusion_page(self,frame,reader):
+    def _brave_fusion_page(self,frame,reader,*,second_footer=False):
         # A sixth selectable portrait can cover the phase-button ROI, so
         # verify the written step, not the underlying phase-button colour.
         return (self.fusion_source=='fusion' and self.fusion_type=='brave' and not self.contact
@@ -2300,7 +2301,11 @@ class Jaden:
                 and line(frame,reader,(921,101,1067,127),.90)=='你行动步骤'
                 and _fusion_prompt(frame,reader,'fusion',
                                    confirming=self.waiting and self.fusion_pick is not None)
-                and line(frame,reader,(745,882,883,927),.90)=='确认'
+                and (line(frame,reader,(745,882,883,927),.90)=='确认'
+                     or (second_footer and _picker_ready(frame) is False
+                         and line(frame,reader,(745,882,883,927),.72)=='确认'
+                         and all(line(frame,reader,rect,.98)=='确认'
+                                 for rect in ((784,886,842,915),(792,885,847,918)))))
                 and any(line(frame,reader,rect,.90)=='发动[新宇结合]'
                         for rect in ((1243,811,1360,837),(1243,596,1360,622))))
 
@@ -2478,18 +2483,23 @@ class Jaden:
             level=line(frame,reader,(x+3,y-56,x+20,y-33),.90)
         if level!=('7' if extra else _BRAVE_LEVELS[key]):return None
         strict=target=='brave' and source in _BRAVE_MATERIAL_RANK
+        second_deck=bool(strict and source=='fusion' and key=='alias' and self.brave_proof
+                         and self.brave_proof[0] in _SECOND_DECK_BRAVE)
         if strict and key==('gardna' if contact else 'alias'):
             if source=='fusion' and self.brave_proof in (('spare-field-mole',turn,source),
                                                          ('spare-field-gardna',turn,source)):
                 # The alternative was verified before the click. The selected
                 # Alius must still be that exact deck copy, not hand or field.
                 if zone!='deck' or not self._brave_fusion_page(frame,reader):return None
+            elif second_deck:
+                bound=self._brave_second_deck(frame,reader,card_matches(frame),confirming=True)
+                if not bound or self.brave_proof!=(bound,turn,source):return None
             elif not self._last_brave_material(frame,reader,card_matches(frame),True):return None
         self.brave_proof=None
         if key=='neos' and zone!='deck':self.gardna_finish=None
         if strict and key=='neos' and (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader):
             self.brave_proof=('neos',turn,source)
-        self.fusion_retry=None if poly_knight else _FusionRetry.arm(self,frame,reader,True)
+        self.fusion_retry=None if poly_knight or second_deck else _FusionRetry.arm(self,frame,reader,True)
         if self.routes:self.routes.receipt(self.fusion_pick)
         self.fusion_pick=None
         self.brave_fade=self.poly_knight_fade=None
@@ -2540,6 +2550,82 @@ class Jaden:
         gray=(np.ptp(a,axis=2)<12)&(a[:,:,1]>25)&(a[:,:,1]<135)
         return (gray.mean()>.80 and card_side(frame,545,638)=='own'
                 and line(frame,reader,(25,550,352,588),.90)=='元素一英雄新宇侠')
+
+    def _brave_second_deck(self,frame,reader,cards,*,confirming=False):
+        """Recover a bound Neos Fusion second material, never a free-form pick."""
+        from duel_layout_evidence import opaque_picker_rails
+        turn=self.turn
+        if (not turn or turn<3 or self.target!=('fusion','fusion')
+                or self.waiting!=confirming or self.materials!=(['neos','alias'] if confirming else ['neos'])
+                or not self.routes or not self.routes.approved or self.routes.active
+                or self.discard or self.resume_grid or self.panel_pick
+                or not self.brave_proof or self.brave_proof[1:]!=(turn,'fusion')
+                or not self._brave_fusion_page(frame,reader,second_footer=not confirming)
+                or not opaque_picker_rails(frame) or _picker_ready(frame) is not confirming):
+            return None
+        first=(545,638)
+        if confirming:
+            if (not self.fusion_pick or self.fusion_pick[:6]!=(turn,'fusion','alias',*first,'deck')
+                    or self.fusion_pick[7]!='brave' or not _fusion_name(frame,reader,'alias')):return None
+        elif (self.brave_proof[0]!='neos' or self.fusion_pick
+                or line(frame,reader,(25,550,352,588),.90) not in _FUSION_NAMES['neos']):
+            return None
+        slots=tuple((x,y) for y in (638,757) for x in (545,652,759,866,973,1080))
+        if [p for p in slots if _selected_own_slot(frame,*p)]!=([first] if confirming else []):
+            return None
+
+        def dark(x,y):
+            return np.asarray(frame.crop((x-37,y-50,x+38,y+50))).max()<=90
+
+        aliases=[]
+        for name,p in cards:
+            slot=_picker_slot(p)
+            if slot is None:
+                # A dim mat patch around x961–963 looked like Flare. Reject
+                # aligned or bright unrecognised cards; the WHOLE unused grid
+                # and this shifted portrait footprint must still be dark.
+                x,y=round(p[0]*1626),round(p[1]*971)
+                if name!='flare' or not 3<abs(x-973)<=14 or abs(y-639)>3 or not dark(x,y):
+                    return None
+                continue
+            x,y=slot
+            side=card_side(frame,x,638)
+            if (name!='alias' or y!=639 or _material_zone(frame,x,638)!='deck'
+                    or line(frame,reader,(x+3,583,x+20,606),.90)!='4'
+                    or (side!='own' and not (confirming and x==545 and side is None))):
+                return None
+            aliases.append((x,638))
+
+        if aliases==list(slots[:2]):
+            kind='deck-alius-pair'
+            occupied=set(aliases)
+        elif aliases==list(slots[:3]):
+            if not self._brave_horizontal_gardna(frame,reader):return None
+            kind='deck-alius-set-gardna'
+            occupied=set(slots[:4])
+        else:return None
+        if any(card_side(frame,x,y) is not None or _material_zone(frame,x,y) is not None
+               or not dark(x,y) or (y==638 and not dark(x,y+1))
+               for x,y in slots if (x,y) not in occupied):
+            return None
+        return kind
+
+    @staticmethod
+    def _brave_horizontal_gardna(frame,reader):
+        # Preserve the verified field copy rather than spending it as a
+        # substitute for a deck Alius. Rotation aligns the field picker art
+        # with the known upright Necro Gardna art, not with the board behind.
+        from jaden_route_vision import _match
+        x=866
+        if (card_side(frame,x,638)!='own' or _material_zone(frame,x,638)!='field'
+                or line(frame,reader,(869,583,886,606),.90)!='3'):
+            return False
+        for dx in (-53,53):
+            a=np.asarray(frame.crop((x+dx-3,611,x+dx+4,665)),dtype=np.int16)
+            r,g,b=a.transpose(2,0,1)
+            if ((b>95)&(b>r+65)&(b>g+48)).mean(axis=0).max()<=.69:return False
+        art=frame.crop((x-51,605,x+53,678)).rotate(-90,expand=True)
+        return _match(art,33,45,17,17,'7970df5a151632332143fde0dd017eec',22)
 
     def _brave_first_footer(self,frame,reader):
         # The grey T2 footer can pad "确认" with spaces. This is only a
@@ -3549,7 +3635,10 @@ class Jaden:
                         spare_field='spare-field-gardna'
                         logging.info('fusion-route: 保留场上死灵600补刀，改用牌组次新宇侠 turn=%s',self.turn)
             last=('gardna' if self.fusion_source=='instant' else 'alias')
-            if ranked[0][0]==last and not spare_field and not self._last_brave_material(frame,reader,options,False):return None
+            if ranked[0][0]==last and not spare_field and not self._last_brave_material(frame,reader,options,False):
+                if self.fusion_source!='fusion':return None
+                spare_field=self._brave_second_deck(frame,reader,options)
+                if not spare_field:return None
             order=[ranked[0][0]]
             options=ranked
             label='选择融合素材'
@@ -3627,7 +3716,11 @@ class Jaden:
                     return choice
                 self.waiting=True
                 if self.fusion_pick:
-                    self.fusion_retry=_FusionRetry.arm(self,frame,reader,False)
+                    # Recovery was proved on the complete grid, not just
+                    # the chosen portrait. Do not let the older generic
+                    # retry re-send it on a partly obscured grid.
+                    self.fusion_retry=(None if spare_field in _SECOND_DECK_BRAVE
+                                       else _FusionRetry.arm(self,frame,reader,False))
                     self.brave_fade=self.poly_knight_fade=None
                     if (self.fusion_retry and label=='选择融合怪兽' and name=='brave'
                             and self.fusion_source=='fusion' and self.fusion_pick[5] in (None,'deck')
