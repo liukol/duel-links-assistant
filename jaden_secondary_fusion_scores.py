@@ -42,6 +42,23 @@ class Sweep:
 
 
 @dataclass(frozen=True)
+class EnemyEquipATK:
+    """One visible enemy equip's current, continuous ATK contribution.
+
+    Indices refer to distinct physical enemy Spell/Trap cards and to the
+    original enemy monsters on this Board. The caller, not the number of
+    occupied slots, must establish the attachment and destruction eligibility.
+    """
+    backrow_index: int
+    monster_index: int
+    bonus: int
+    attached: bool = False
+    continuous: bool = False
+    destructible: bool = False
+    verified: bool = False
+
+
+@dataclass(frozen=True)
 class Facts:
     own_st: int | None = None      # existing Spell/Trap cards, including equips/fields
     enemy_st: int | None = None
@@ -53,6 +70,7 @@ class Facts:
     protected_st: Sweep = Sweep(0, 0)
     glow: GlowTarget | None = None
     toss: bool = False
+    enemy_equip_atk: tuple[EnemyEquipATK, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -89,6 +107,7 @@ class Score:
     coins: tuple[CoinBranch, ...]
     hits: tuple[Hit, ...]
     known_interrupt_floor: int
+    enemy_atk_drops: tuple[tuple[int, int], ...] = ()  # (original monster index, projected drop)
     automatic = False             # unsupported client picker and effect workflows
 
     @property
@@ -114,6 +133,37 @@ class Review:
 
 def _count(n):
     return type(n) is int and n >= 0
+
+
+def _equip_drops(b, f):
+    """Use proven modifiers only, and only inside a successful-sweep branch."""
+    if not isinstance(f.enemy_equip_atk, tuple):
+        return None
+    seen = set()
+    drops = {}
+    for equip in f.enemy_equip_atk:
+        if (not isinstance(equip, EnemyEquipATK)
+                or not _count(equip.backrow_index) or equip.backrow_index >= f.enemy_st
+                or equip.backrow_index in seen
+                or not _count(equip.monster_index) or equip.monster_index >= len(b.enemies)
+                or not _count(equip.bonus) or not equip.bonus
+                or not all(v is True for v in (equip.attached, equip.continuous,
+                                                equip.destructible, equip.verified))):
+            return None
+        seen.add(equip.backrow_index)
+        foe = b.enemies[equip.monster_index]
+        # A missing attack reading remains missing. A known DEF is not ATK.
+        if foe.power is None or foe.defense:
+            continue
+        if not _count(foe.power):
+            return None
+        m = equip.monster_index
+        drops[m] = drops.get(m, 0) + equip.bonus
+        if drops[m] > foe.power:
+            return None  # inconsistent evidence; do not invent a base ATK
+    if f.sweep and len(seen) > f.enemy_st - f.protected_st.enemy:
+        return None
+    return drops if f.sweep else {}
 
 
 def _check(b, target, source, f):
@@ -161,7 +211,7 @@ def _check(b, target, source, f):
     return ''
 
 
-def _project(b, target, source, f, materials):
+def _project(b, target, source, f, materials, drops):
     spent = {m.index for m in materials if m.zone == 'field'}
     # All five recipes consist solely of HERO/Neo-Spacian cards. A hand
     # material shuffled back by Contact was never a GY contributor.
@@ -174,7 +224,8 @@ def _project(b, target, source, f, materials):
           - int(g is not None and g.kind != 'monster'))
     indices = tuple(i for i in range(len(b.enemies))
                     if not (g and g.kind == 'monster' and g.index == i))
-    foes = tuple(b.enemies[i] for i in indices)
+    foes = tuple(replace(b.enemies[i], power=b.enemies[i].power-drops[i])
+                 if i in drops else b.enemies[i] for i in indices)
     count = len(b.allies) - len(spent) + 1 + len(foes) + st
     power = {'magma': 3000 + 400 * count, 'storm': 3000, 'chaos': 3000,
              'flare': 2500 + 400 * st, 'glow': 2500}
@@ -219,7 +270,7 @@ def _project(b, target, source, f, materials):
                     len(foes) + f.enemy_st - wipe.enemy)
     return Score(target, source, materials, f.set_indices, field, delta, st, count, mode,
                  wipe, g, end, exposure, CHAOS_BRANCHES if f.toss else (), hits,
-                 _after_guards(hits, b.known_guard_count))
+                 _after_guards(hits, b.known_guard_count), tuple(sorted(drops.items())))
 
 
 def score_secondary(board: Board, target: str, source: str = 'instant',
@@ -233,6 +284,9 @@ def score_secondary(board: Board, target: str, source: str = 'instant',
     why = _check(board, target, source, facts)
     if why:
         return Review(unavailable=why)
+    drops = _equip_drops(board, facts)
+    if drops is None:
+        return Review(unavailable='enemy_equip_atk_unverified_or_conflicting')
     zones = {'hand': board.hand, 'grave': board.grave, 'deck': board.deck,
              'field': tuple(u.card for u in board.allies)}
     stock = tuple(Material(name, zone, i)
@@ -245,5 +299,5 @@ def score_secondary(board: Board, target: str, source: str = 'instant',
         spent = int(source != 'direct') + sum(m.zone == 'hand' for m in mats)
         if facts.set_indices and len(board.hand) - spent - len(facts.set_indices) < board.reserved_discards:
             continue
-        options.append(_project(board, target, source, facts, mats))
+        options.append(_project(board, target, source, facts, mats, drops))
     return Review(tuple(options), '' if options else 'materials_zone_or_cost_unverified')

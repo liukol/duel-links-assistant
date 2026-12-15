@@ -3,7 +3,7 @@ from dataclasses import replace
 import unittest
 
 from jaden_fusion_goals import Board, Fighter, Foe, plan
-from jaden_secondary_fusion_scores import Facts, GlowTarget, Sweep, score_secondary
+from jaden_secondary_fusion_scores import EnemyEquipATK, Facts, GlowTarget, Sweep, score_secondary
 
 
 CLEAR = Facts(own_st=0, enemy_st=0, battle_available=True)
@@ -21,6 +21,11 @@ def one(b, target, facts=CLEAR, source='instant'):
         raise AssertionError(result.unavailable)
     value, = result.options
     return value
+
+
+def equip(slot, monster, bonus):
+    return EnemyEquipATK(slot, monster, bonus, attached=True, continuous=True,
+                         destructible=True, verified=True)
 
 
 class Secondary(unittest.TestCase):
@@ -109,6 +114,77 @@ class Secondary(unittest.TestCase):
         self.assertEqual(s.raw_damage, 0)  # 3300 is still there during combat
         p = one(b, 'storm', replace(f, sweep=True, protected_st=Sweep(0, 1)))
         self.assertEqual(p.sweep, Sweep(2, 0))
+
+    def test_match_three_attack_and_sweep_counterfactuals_keep_the_unknown_set(self):
+        # 190419 T5 (055/058): our Brave 3200, field Mole and own set;
+        # their 4200 Slash with three equips, one unknown defender, 4000 LP.
+        # This is conditional on the explicit material and equipment
+        # witnesses below. The original play chose Earth, not these lines.
+        b = board('magma', ('neos', 'scarab', 'hummingbird', 'dolphin'),
+                  allies=(Fighter('brave', 3200), Fighter('mole', 900)),
+                  enemies=(Foe(4200, True), Foe(None, defense=True)),
+                  hand=('fusion', 'trap', 'instant'), extra=('magma', 'storm'),
+                  other_cards=4, skill_magma=True)
+        f = replace(CLEAR, own_st=1, enemy_st=3, skill_added=('storm',))
+        m = one(b, 'magma', f)
+        self.assertEqual(tuple(mat.zone for mat in m.materials), ('grave', 'grave', 'field'))
+        self.assertEqual((m.field_count, m.atk, m.raw_damage), (8, 6200, 2000))
+        boosted = one(b, 'magma', replace(f, set_indices=(1,), free_set_slots=1))
+        self.assertEqual((boosted.atk, boosted.raw_damage), (6600, 2400))
+        amps = (equip(0, 0, 600), equip(1, 0, 600), equip(2, 0, 200))
+        pending = one(b, 'storm', replace(f, enemy_equip_atk=amps))
+        self.assertEqual((pending.enemy_atk_drops, pending.raw_damage), ((), 0))
+        sweep = replace(f, sweep=True)
+        self.assertEqual(one(b, 'storm', sweep).raw_damage, 0)  # count alone proves no ATK change
+        self.assertEqual(one(b, 'storm', replace(sweep, enemy_equip_atk=amps[:2])).raw_damage, 0)
+        s = one(b, 'storm', replace(sweep, enemy_equip_atk=amps))
+        self.assertEqual((s.sweep, s.sweep_net, s.enemy_atk_drops), (Sweep(1, 3), 2, ((0, 1400),)))
+        self.assertEqual([(h.card, h.against, h.damage) for h in s.hits], [('storm', 0, 200)])
+        self.assertEqual(s.end_if_returned, 'shuffle_all_into_deck')
+        self.assertFalse(s.automatic)
+
+    def test_storm_can_open_battle_damage_even_if_wipe_count_is_negative(self):
+        b = board('storm', ('neos', 'hummingbird', 'dolphin'),
+                  allies=(Fighter('brave', 3600),), enemies=(Foe(3500, True),), other_cards=3)
+        f = replace(CLEAR, own_st=2, enemy_st=1, skill_added=('storm',),
+                    enemy_equip_atk=(equip(0, 0, 1200),))
+        self.assertEqual(one(b, 'storm', f).raw_damage, 0)
+        s = one(b, 'storm', replace(f, sweep=True))
+        self.assertEqual((s.sweep_net, s.raw_damage, s.enemy_atk_drops), (-1, 4000, ((0, 1200),)))
+        self.assertEqual(s.known_interrupt_floor, 4000)  # no guards supplied in this branch
+        locked = one(b, 'storm', replace(f, sweep=True, battle_available=False))
+        self.assertEqual(locked.raw_damage, 0)
+        guarded = one(replace(b, known_guard_count=1), 'storm', replace(f, sweep=True))
+        self.assertLess(guarded.known_interrupt_floor, b.life)  # raw projection is not certainty
+
+    def test_equip_witness_never_fills_an_unknown_or_reduces_defense(self):
+        b = board('storm', ('neos', 'hummingbird', 'dolphin'), enemies=(Foe(None, None),))
+        f = replace(CLEAR, enemy_st=1, skill_added=('storm',), sweep=True,
+                    enemy_equip_atk=(equip(0, 0, 600),))
+        for foe in (Foe(None, None), Foe(3200, True, defense=True)):
+            s = one(replace(b, enemies=(foe,)), 'storm', f)
+            self.assertEqual((s.enemy_atk_drops, s.raw_damage), ((), 0))
+
+    def test_equip_witness_must_be_distinct_attached_active_and_destroyable(self):
+        b = board('storm', ('neos', 'hummingbird', 'dolphin'),
+                  enemies=(Foe(2000, True), Foe(2800, True)))
+        e = equip(1, 0, 1000)
+        f = replace(CLEAR, enemy_st=2, skill_added=('storm',), sweep=True)
+        for bad in (replace(e, backrow_index=2), replace(e, backrow_index=True),
+                    replace(e, monster_index=-1), replace(e, monster_index=2),
+                    replace(e, bonus=0), replace(e, bonus=2001), replace(e, bonus=True),
+                    replace(e, attached=False), replace(e, continuous=False),
+                    replace(e, destructible=False), replace(e, verified=False)):
+            r = score_secondary(b, 'storm', facts=replace(f, enemy_equip_atk=(bad,)))
+            self.assertEqual(r.unavailable, 'enemy_equip_atk_unverified_or_conflicting')
+        for bad in (replace(f, enemy_equip_atk=(e, replace(e, monster_index=1))),
+                    replace(f, enemy_equip_atk=(e, equip(0, 0, 1001))),
+                    replace(f, enemy_equip_atk=(e, equip(0, 1, 600)), protected_st=Sweep(0, 1))):
+            self.assertFalse(score_secondary(b, 'storm', facts=bad).options)
+        # One verified destructible equip, plus one protected or unknown
+        # unrelated card. The second monster keeps its independent ATK.
+        s=one(b, 'storm', replace(f, enemy_equip_atk=(e,), protected_st=Sweep(0, 1)))
+        self.assertEqual((s.enemy_atk_drops, s.sweep), (((0, 1000),), Sweep(0, 1)))
 
     def test_chaos_toss_cannot_be_treated_as_lethal(self):
         b = board('chaos', ('neos', 'panther', 'moss'), life=2500)
