@@ -50,14 +50,19 @@ def _back(frame,x,y):
             and ((r>g+32)&(g>b+8)).mean()>.10)
 
 
-def _own_brave(frame,reader,pos):
+def brave_art(frame,pos):
     x,y=pos
     art={(714,508):'e6a4ccb2daea863ac4a4cc3ff243847c',
          (714,607):'f6c6a6999be9ce976286c43c33e18114',
          (813,607):'e6a6c41b9b6ace96448e842c33e08114',
          (912,607):'e4aecc1a92cace9644ae8c3c33c18114'}.get(pos)
-    if art and _match(frame, {714:709,813:813,912:917}[x] if y==607 else x,
-                      564 if y==607 else 468,28,26,art):
+    return bool(art and _match(frame,{714:709,813:813,912:917}[x] if y==607 else x,
+                               564 if y==607 else 468,28,26,art))
+
+
+def _own_brave(frame,reader,pos):
+    x,y=pos
+    if brave_art(frame,pos):
         return (_same(frame,reader,(x-42,y+9,x+42,y+33),'2000',confidence=.75)
                 or _same(frame,reader,(x-49,y+8,x+51,y+33),'2000','-2000',confidence=.74)
                 or _same(frame,reader,(x-49,y+8,x+51,y+34),'2000',confidence=.9))

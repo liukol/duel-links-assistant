@@ -3364,6 +3364,23 @@ class Jaden:
             return px(545,639),label
         return None
 
+    def _after_earth(self,turn):
+        # Only a completed, locally issued Contact. In particular, never
+        # interrupt the picker of an already activated Miracle Fusion.
+        routes=self.routes
+        return bool(routes and routes.approved and turn==self.turn==self.observed_turn
+                    and self.target==('fusion','instant') and 'instant' in self.tried
+                    and not self.tried.intersection(('poly','fusion')) and self.fusion_turn!=turn
+                    and self.fusion_source=='instant' and self.fusion_type=='earth'
+                    and self.materials==['neos','mole'] and self.earth_checked
+                    and not (self.attacked or self.menu_attempts or self.pending_attacker
+                             or self.effect or self.chain_choice or self.waiting or self.panel_pick
+                             or self.fusion_pick or self.fusion_retry or self.resume_grid
+                             or self.discard or self.search_retry or self.pending_set_slot
+                             or self.landing or self.pending_neos_slot or routes.offer or routes.active)
+                    and not (routes.secondary and (routes.secondary.armed or routes.secondary.busy
+                                                   or routes.secondary.grid_since is not None)))
+
     def step(self,frame,reader,top,turn):
         if self.turn!=turn:self.begin(turn)
         closed,self.closed_contact=self.closed_contact,None
@@ -3387,6 +3404,7 @@ class Jaden:
         if battle and self.goal_preserved:
             logging.info('fusion-goal: battle turn=%s 已进入战斗步骤，按现有攻击菜单逐次复核',turn)
             self.goal_preserved=False
+            if self.state=='pressure_phase':self.state='phase'
         if not battle and '行动' not in top:return None
         # The session has already handled any modal. Only advance a visible
         # speech bubble or full card while the normal action menu is hidden.
@@ -3584,6 +3602,18 @@ class Jaden:
                 self.tried.discard(name)
                 self.hand_point=None
             return (.69,.5),'收起卡片'
+        if self.state=='pressure_phase' and not battle:
+            from jaden_goal_gate import battle_offered
+            if not self._after_earth(turn):
+                self.state='scan'
+                self.goal_preserved=False
+                return None
+            if time.monotonic()-self.action_time>=5:
+                raise RuntimeError('请接手当前回合：未核实战斗阶段，已保留融合，未点击结束回合')
+            cmd=phase_button(frame,turn,False)
+            if not cmd or cmd[1]!='进入战斗阶段' or not battle_offered(frame,reader,turn):return None
+            self.phase_time=self.battle_entry_time=time.monotonic()
+            return cmd
         if self.state=='phase' and not battle:
             cmd=phase_button(frame,turn,False)
             if self.goal_preserved and cmd and cmd[1]=='结束回合':
@@ -3868,16 +3898,18 @@ class Jaden:
                 if action=='fusion' and goal_ready:
                     try:
                         from jaden_goal_gate import probe
-                        result,self.goal_sample,reason=probe(frame,reader,turn,name,hand,previous)
+                        result,self.goal_sample,reason=probe(frame,reader,turn,name,hand,previous,
+                            after_earth=name=='poly' and self._after_earth(turn))
                     except Exception:
                         logging.exception('fusion-goal: fallback turn=%s 预检不可用，保留原策略',turn)
                     else:
-                        if result=='preserve':
+                        if result in ('preserve','pressure'):
                             cmd=phase_button(frame,turn,False)
                             if cmd and cmd[1]=='打开阶段菜单':
-                                logging.info('fusion-goal: preserve turn=%s spell=%s %s',turn,name,reason)
+                                logging.info('fusion-goal: %s turn=%s spell=%s %s',result,turn,name,reason)
                                 self.goal_preserved=True
-                                self.state='phase'
+                                self.state='pressure_phase' if result=='pressure' else 'phase'
+                                if result=='pressure':self.action_time=time.monotonic()
                                 return cmd
                             result,reason='fallback','未见阶段入口'
                         logging.info('fusion-goal: %s turn=%s spell=%s %s',result,turn,name,reason)
