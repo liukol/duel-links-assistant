@@ -1,6 +1,7 @@
 """Synthetic title-band and negative controls; a timeout overlay is not playable."""
 import os
 from pathlib import Path
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -211,3 +212,74 @@ class LiveFive(unittest.TestCase):
                 self.assertEqual(result[1],commands[index-45])
             self.assertEqual(bot.materials,['neos','gardna'])
             self.assertFalse(bot.waiting or bot.fusion_pick or bot.resume_grid)
+
+
+@unittest.skipUnless(os.environ.get('JADEN_SHARK_FOOTER_ARCHIVE'),'saved 144241-fc60698 duel')
+class SharkFirstFooter(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from duel_assist import OCRReader
+        cls.reader=OCRReader()
+        cls.root=Path(os.environ['JADEN_SHARK_FOOTER_ARCHIVE'])
+
+    def read(self,stem):
+        self.reader.begin_frame()
+        with Image.open(self.root/(stem+'.png')) as src:return src.convert('RGB')
+
+    def before_first(self):
+        game=orb.OrbSession(None,{'deck':{'manual_profile':None}},
+                            SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+        game.stage='match'
+        j=game.turns=orb.Jaden(None,production_routes=True)
+        self.assertTrue(j.observe_deck(self.read('001')))
+        j.begin(2)
+        j.summoned=j.position_checked=True
+        commands=['选择手牌 · fusion','发动新宇结合','选择高亮空位','跳过决斗对白','跳过卡片展示',
+                  '选择融合怪兽 · brave','确认选择']
+        for index,command in enumerate(commands,15):
+            self.assertEqual(game.step(self.read(f'{index:03d}'),self.reader)[1],command)
+        self.assertEqual(j.fusion_type,'brave')
+        self.assertFalse(j.fusion_pick or j.waiting or j.materials)
+        return j,game
+
+    def test_two_exact_footer_reads_bind_but_do_not_confirm(self):
+        j,game=self.before_first()
+        f=self.read('wait-3')
+        self.assertEqual(orb.line(f,self.reader,(745,882,883,927),.75),'确认')
+        self.assertEqual(orb.line(f,self.reader,(745,882,883,927),.80),'')
+        self.assertEqual(game.step(f,self.reader),(orb.px(546,637),'选择融合素材 · neos'))
+        receipt=j.fusion_pick
+        self.assertEqual(receipt[:6],(2,'fusion','neos',545,638,'deck'))
+        self.assertIsNone(game.step(self.read('wait-3'),self.reader))
+        self.assertIs(j.fusion_pick,receipt)  # still unconfirmed
+
+    def test_grey_footer_reread_is_not_a_generic_permission(self):
+        j,game=self.before_first()
+        selected=self.read('wait-3')
+        for x in (508,582):selected.paste((94,123,115),(x,610,x+2,667))
+        self.assertTrue(orb._selected_own_slot(selected,545,638))
+        wrong_slot=self.read('wait-3')
+        wrong_slot.paste((8,12,18),(508,575,583,703))
+        wrong_origin=self.read('wait-3')
+        wrong_origin.paste(wrong_origin.crop((613,791,631,809)),(506,672))
+        self.assertEqual(orb._material_zone(wrong_origin,545,638),'hand')
+        wrong_rank=self.read('wait-3')
+        wrong_rank.paste(wrong_rank.crop((869,583,886,606)),(548,583))
+        self.reader.begin_frame()
+        self.assertEqual(orb.line(wrong_rank,self.reader,(548,583,565,606),.90),'4')
+        blue=self.read('021')
+        self.assertIs(orb._picker_ready(blue),True)
+        for f in (selected,wrong_slot,wrong_origin,wrong_rank,blue):
+            self.reader.begin_frame()
+            self.assertFalse(game.step(f,self.reader))
+            self.assertFalse(j.fusion_pick or j.waiting or j.materials)
+        f=self.read('wait-3')
+        for rect in ((784,886,842,915),(792,885,847,918),(482,538,642,570),
+                     (25,550,352,588)):
+            original=orb.line
+            with patch.object(orb,'line',side_effect=lambda fr,r,b,minimum=.82:
+                              '返回' if b==rect else original(fr,r,b,minimum)):
+                self.assertIsNone(game.step(f,self.reader),rect)
+        with patch.object(j,'target',('fusion','instant')):
+            self.assertIsNone(game.step(f,self.reader))
+        self.assertFalse(j.fusion_pick or j.waiting or j.materials)

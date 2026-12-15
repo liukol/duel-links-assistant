@@ -2335,6 +2335,28 @@ class Jaden:
         return (gray.mean()>.80 and card_side(frame,545,638)=='own'
                 and line(frame,reader,(25,550,352,588),.90)=='元素一英雄新宇侠')
 
+    def _brave_first_footer(self,frame,reader):
+        # The grey T2 footer can pad "确认" with spaces. This is only a
+        # reread of a disabled control on the actual first-material grid,
+        # never permission to confirm or to adopt an external selection.
+        if (self.turn!=2 or self.target!=('fusion','fusion') or not self.warm_fusion
+                or self.fusion_type!='brave' or self.materials or self.waiting
+                or self.fusion_pick or self.brave_proof or self.resume_grid
+                or _picker_ready(frame) is not False
+                or line(frame,reader,(745,882,883,927),.75)!='确认'
+                or not _fusion_prompt(frame,reader,'fusion')
+                or line(frame,reader,(25,550,352,588),.90) not in _FUSION_NAMES['brave']
+                or not all(line(frame,reader,rect,.98)=='确认'
+                           for rect in ((784,886,842,915),(792,885,847,918)))):
+            return False
+        if any(_selected_own_slot(frame,x,y) for y in (638,757)
+               for x in (545,652,759,866,973,1080)):
+            return False
+        first=[(key,p) for key,p in card_matches(frame) if _picker_slot(p)==(545,639)]
+        return (len(first)==1 and first[0][0]=='neos'
+                and _material_zone(frame,545,638)=='deck'
+                and bool(self._verified_brave_slots(frame,reader,_FUSION_TITLES['fusion'][0],first)))
+
     def _early_fusion_window(self,frame,reader):
         # The translucent title loses blue over orange brick. Its two opaque
         # rules survive, but not through the inactivity countdown. Restrict
@@ -2348,8 +2370,7 @@ class Jaden:
         if not opaque_picker_rails(frame):return False
         if (large_card(frame)
                 or line(frame,reader,(973,61,1050,103),.90)!=f'回合{self.turn}'
-                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
-                or line(frame,reader,(745,882,883,927),.80)!='确认'):
+                or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'):
             return None
         # Early in T1 the current log has not reached the bottom of its
         # column yet. A contradictory bottom entry must never be overridden.
@@ -2365,6 +2386,8 @@ class Jaden:
                     or line(frame,reader,(1083,583,1100,606),.90)!='4'
                     or not any(name=='alias' and _picker_slot(pos)==(1080,639)
                                for name,pos in card_matches(frame))):return None
+        ok=line(frame,reader,(745,882,883,927),.80)
+        if ok!='确认' and (ok or not self._brave_first_footer(frame,reader)):return None
         return True
 
     def _resume_brave_first(self,frame,reader):
