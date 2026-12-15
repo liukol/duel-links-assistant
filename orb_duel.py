@@ -1549,7 +1549,10 @@ class Jaden:
         if self.disruption_context=='junk_converter':
             self.effect=self.disruption_context=self.chain_target=None
         self.turn=turn
-        self.direct_break=None
+        if self.direct_break:
+            self.chain_choice=self.chain_context=self.chain_target=None
+            self.effect=self.disruption_context=self.direct_break=None
+            self.discard=False
         self.panel_pick=None
         self.converter_proof=None
         self.goal_sample=None
@@ -2469,10 +2472,11 @@ class Jaden:
                     context='backrow'
                     candidates=('cyclone',)
                 direct=None
-                if attack and not circle and any(name in ('book','trap') for name,_ in cards):
+                witness=self.turn and self.observed_turn==self.turn+1 and reader is not None
+                if attack and not circle and any(name=='book' or (witness and name=='trap') for name,_ in cards):
                     enemies=list(field_stats(frame,reader,True))
                     marked=enemies if len(enemies)==1 else [unit for unit in enemies if attack_arrow(frame,*unit[1])]
-                    if not marked and len(enemies)>1 and self.turn and self.observed_turn!=self.turn:
+                    if witness and not marked and len(enemies)>1:
                         direct=_logged_direct_attacker(frame,reader,self.observed_turn,enemies)
                         if direct:marked=[direct]
                     if len(marked)==1 and any(name=='book' for name,_ in cards):

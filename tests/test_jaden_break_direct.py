@@ -64,6 +64,8 @@ class PaidBreak(unittest.TestCase):
             self.assertIsNone(self.j.modal(self.f,None))  # no pick before this blue button
         self.j.begin(4)
         self.assertIsNone(self.j.direct_break)
+        self.assertIsNone(self.j.effect)
+        self.assertFalse(self.j.discard)
 
     def test_no_second_target_when_attacker_is_missing_or_ours(self):
         with self.assertLogs(level='WARNING') as warnings:
