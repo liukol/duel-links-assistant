@@ -1803,6 +1803,7 @@ class Jaden:
         self.pending_set_slot=None
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
         self.knight_floor=None
+        self.brave_center=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.interrupt_aliases=()
@@ -1855,6 +1856,7 @@ class Jaden:
         self.pending_set_slot=None
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
         self.knight_floor=None
+        self.brave_center=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.attacked.clear()
@@ -1917,6 +1919,7 @@ class Jaden:
     def _remember_zones(self,frame,reader):
         self.open_zones=self.landing=self.neos_front=self.rear_pair_back=None
         self.knight_floor=None
+        self.brave_center=None
         if (self.target not in (('set','gardna'),('set','book'),('fusion','instant'),('fusion','fusion'),
                                 ('fusion','poly'),
                                 ('summon','alias'),('summon','mole'),('summon','gardna'))
@@ -2077,8 +2080,13 @@ class Jaden:
             if hand!=['fusion']:return None
             slot=(813,680) if open_row else (709,680)
         elif kind=='brave':
-            if (self.fusion_type!='brave' or self.materials!=['neos','gardna']
-                    or not _neos_glow(frame,813,566,front)):return False
+            if self.fusion_type!='brave' or self.materials!=['neos','gardna']:return False
+            if self.brave_center and (self.brave_center.turn,self.brave_center.point)==(turn,point):
+                if self.panel_pick or self.fusion_retry:return None
+                choice=self.brave_center.place(frame,reader)
+                if choice:self.last_animation=None  # the next summon has its own dialogue
+                return choice
+            if not _neos_glow(frame,813,566,front):return False
             name=line(frame,reader,(25,550,352,588),.90)
             if (name not in _FUSION_NAMES['brave']
                     or line(frame,reader,(650,307,970,337),.90)!=f'选择“{name}”的状态。'):return None
@@ -2976,12 +2984,25 @@ class Jaden:
                             and self.materials==['neos','gardna'] and not self.waiting and not self.fusion_pick
                             and line(frame,reader,(25,550,352,588),.90) in _FUSION_NAMES['brave']):
                         self.pending_neos_slot=('brave',time.monotonic())
+                        if self.brave_center:
+                            self.brave_center.arm(frame,reader,line(frame,reader,(25,550,352,588),.90))
                     return px(813,631),'确认攻击表示'
                 return px(705,484),'选择攻击表示'
             if self.knight_floor:
                 shared=self.knight_floor.pick(self,frame,reader)
                 if shared is not False:return shared
-            zone=placement(frame,reader)
+            centre=self.brave_center
+            scoped_centre=(centre and centre.turn==self.turn==self.observed_turn
+                           and centre.point==self.hand_point and self.state=='scan'
+                           and self.target==('fusion','fusion') and self.fusion_source=='fusion'
+                           and self.fusion_type=='brave')
+            # Do not let an unrelated yellow outline win during this bound
+            # centre-placement receipt. The old paths for other boards stay.
+            centre_prompt=(scoped_centre and
+                           ((self.pending_neos_slot and self.pending_neos_slot[0]=='brave')
+                            or centre.caption(frame,reader)))
+            if centre_prompt and centre.used:return None
+            zone=False if centre_prompt else placement(frame,reader)
             pair=bool(self.landing and self._paired_rear_landing(self.landing[0]))
             # A straight pair alone must not win on a corrupted wide title.
             # The command-bound re-read uses the narrower, exact title.
@@ -3004,8 +3025,14 @@ class Jaden:
             if zone is False and not pair:zone=self._bright_set_placement(frame,reader)
             if zone is False and not pair:zone=self._bound_neos_slot(frame,reader)
             if zone:
-                if self.landing and self.landing[0]=='fusion' and zone[0][1]==px(813,680)[1]:
+                if (self.open_zones and self.landing and self.landing[0]=='fusion'
+                        and zone[0][1]==px(813,680)[1]):
                     self.neos_front=self.open_zones
+                    if (self.open_zones[:3]==(self.turn,('fusion','fusion'),self.hand_point)
+                            and self.target==('fusion','fusion') and self.fusion_source=='fusion'
+                            and self.turn==self.observed_turn==self.fusion_turn):
+                        from jaden_brave_center import BraveCenter
+                        self.brave_center=BraveCenter.remember(frame,reader,self.turn,self.hand_point,self.open_zones[3])
                 self.open_zones=self.landing=self.rear_pair_back=None
                 if self.pending_neos_slot and self.pending_neos_slot[0]=='brave':self.neos_floor=None
                 self.pending_set_slot=self.pending_neos_slot=None
