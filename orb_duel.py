@@ -1993,8 +1993,8 @@ class Jaden:
         return True
 
     def _same_faded_brave(self,frame):
-        # The fading Neos Fusion illustration can tint an otherwise readable
-        # Extra grid. Keep the original receipt, never an interchangeable copy.
+        # The Neos Fusion overlay or the pulsing highlight can be faint.
+        # Keep the original receipt, never an interchangeable copy.
         from duel_layout_evidence import opaque_picker_rails
         if not self.brave_fade or self.target!=('fusion','fusion'):return False
         receipt,icon=self.brave_fade
@@ -2002,7 +2002,7 @@ class Jaden:
                 or self.discard or self.resume_grid or (self.routes and self.routes.active)
                 or not opaque_picker_rails(frame) or _picker_ready(frame) is not True):return False
         _,source,key,x,y,zone,_,target=receipt.pick
-        if (source,key,target,zone)!=('fusion','brave','brave',None):return False
+        if (source,key,target)!=('fusion','brave','brave') or zone not in (None,'deck'):return False
         def matches(a,b,threshold):
             return (min(a.std(),b.std())>10 and np.abs(a-b).mean()<24
                     and np.corrcoef(a.ravel(),b.ravel())[0,1]>threshold)
@@ -2011,9 +2011,12 @@ class Jaden:
         if grid.keys()!=receipt.grid.keys() or (x,y) not in grid:return False
         marked=[]
         for p,(side,origin,portrait) in grid.items():
-            old_side,_,art=receipt.grid[p]
+            old_side,old_origin,art=receipt.grid[p]
             if (old_side!='own' or side=='enemy' or origin!='deck'
                     or not matches(art,portrait,.97)):return False
+            # A clear initial EX badge is not evidence of a fading overlay.
+            # Keep the ordinary art tolerance on *every* slot in this case.
+            if zone=='deck' and (old_origin!='deck' or np.abs(art-portrait).mean()>4):return False
             if _selected_own_slot(frame,*p) or _picker_marked(frame,*p,'own'):marked.append(p)
         return (marked==[(x,y)] and [name for name,(u,v) in card_matches(frame,extra=True)
                 if abs(u*1626-x)<=3 and abs(v*971-y)<=3]==['brave'])
@@ -2038,8 +2041,17 @@ class Jaden:
                   if _selected_own_slot(frame,cx,cy)]
         same=(selected==[(x,y)] and card_side(frame,x,y)!='enemy'
               and _material_zone(frame,x,y)==zone and np.abs(_fusion_art(frame,x,y)-art).mean()<=4)
-        if not same and not self._same_faded_brave(frame):return None
-        if not _fusion_name(frame,reader,key):return None
+        named=_fusion_name(frame,reader,key)
+        if not (same and named):
+            if not self._same_faded_brave(frame):return None
+            if not named:
+                # The translucent wide heading picked up a trailing horizontal
+                # stroke. Only a bound, unchanged EX grid permits this re-read.
+                left=line(frame,reader,(25,550,352,588),.95)
+                if (zone!='deck' or left not in _FUSION_NAMES['brave']
+                        or line(frame,reader,(584,232,980,268),.90)!=left+'一'
+                        or not all(line(frame,reader,(584,232,end,268),.95)==left
+                                   for end in (826,854))):return None
         if self.resume_grid:
             # Two different duels can have a deck Neos in the same first
             # slot. A handoff receipt must still be the SAME material grid.
@@ -3116,7 +3128,7 @@ class Jaden:
                     self.fusion_retry=_FusionRetry.arm(self,frame,reader,False)
                     self.brave_fade=None
                     if (self.fusion_retry and label=='选择融合怪兽' and name=='brave'
-                            and self.fusion_source=='fusion' and self.fusion_pick[5] is None
+                            and self.fusion_source=='fusion' and self.fusion_pick[5] in (None,'deck')
                             and self.target==('fusion','fusion')):
                         self.brave_fade=(self.fusion_retry,_extra_icon(frame,*self.fusion_pick[3:5]))
                 return pos,label+' · '+name

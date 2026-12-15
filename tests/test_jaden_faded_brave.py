@@ -1,4 +1,4 @@
-"""The Extra picker can open underneath the fading Neos Fusion illustration."""
+"""The Extra picker can have either a fading illustration or a faint pulse."""
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -54,6 +54,15 @@ class FadedBrave(unittest.TestCase):
             self.assertFalse(j._same_faded_brave(frame))
         with patch.object(j,'fusion_pick',tuple(list(receipt.pick))):
             self.assertFalse(j._same_faded_brave(frame))
+        # Clear original badges allow faint selection, not the faded-art tolerance.
+        cards.return_value=[('brave',ui.px(759,638)),('brave',ui.px(866,638))]
+        j.fusion_pick=(4,'fusion','brave',759,638,'deck',ui._fusion_art(frame,759,638),'brave')
+        j.brave_fade=(ui._FusionRetry(j.fusion_pick,False,old),ui._extra_icon(old,759,638))
+        self.assertFalse(j._same_faded_brave(frame))
+        clear=frame.copy()
+        rails(clear,759,(9,51,185))
+        j.brave_fade=(ui._FusionRetry(j.fusion_pick,False,clear),ui._extra_icon(clear,759,638))
+        self.assertTrue(j._same_faded_brave(frame))
         j.begin(6)
         self.assertIsNone(j.brave_fade)
 
@@ -104,3 +113,62 @@ class ZaneArchive(unittest.TestCase):
         self.assertEqual(game.step(f,reader),(ui.px(811,901),'确认选择'))
         self.assertFalse(j.waiting or j.fusion_pick or j.brave_fade)
         self.assertIsNone(game.step(read('wait-4'),reader))
+
+
+@unittest.skipUnless(os.environ.get('JADEN_BAKURA_BRAVE_ARCHIVE'),'saved Bakura Extra picker')
+class BakuraArchive(unittest.TestCase):
+    def test_clear_five_slots_faint_third_and_stray_stroke(self):
+        from duel_assist import OCRReader
+        reader=OCRReader()
+        root=Path(os.environ['JADEN_BAKURA_BRAVE_ARCHIVE'])
+
+        def read(stem):
+            reader.begin_frame()
+            with Image.open(root/(stem+'.png')) as src:return src.convert('RGB')
+
+        game=ui.OrbSession(None,{'deck':{'manual_profile':None}},
+                          SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+        game.stage='match'
+        j=game.turns=ui.Jaden(None,production_routes=True)
+        self.assertTrue(j.observe_deck(read('001')))
+        j.begin(1)
+        labels=['选择手牌 · fusion','发动新宇结合','选择高亮空位','跳过决斗对白',
+                '跳过卡片展示','选择融合怪兽 · brave']
+        for n,label in enumerate(labels,4):
+            self.assertEqual(game.step(read(f'{n:03}'),reader)[1],label)
+        pick=j.fusion_pick
+        self.assertEqual(pick[:6],(1,'fusion','brave',759,638,'deck'))
+        self.assertEqual(len(j.brave_fade[0].grid),5)
+        old=read('009')
+        f=read('wait-2')
+        self.assertFalse(ui._selected_own_slot(f,759,638))
+        self.assertTrue(ui._picker_marked(f,759,638,'own'))
+        self.assertEqual(ui.line(f,reader,(584,232,980,268),.90),
+                         ui.line(f,reader,(25,550,352,588),.95)+'一')
+        for change in ('fourth','fifth','none','double','closed','gray','badge','other','title'):
+            bad=f.copy()
+            if change in ('fourth','fifth','none'):rails(bad,759,(9,51,185))
+            if change in ('fourth','fifth','double'):
+                rails(bad,973 if change=='fifth' else 866,(52,88,152))
+            if change=='closed':bad.paste('black',(477,538,1145,571))
+            if change=='gray':bad.paste(old.crop((676,866,954,936)),(676,866))
+            if change=='badge':bad.paste('black',(716,668,746,697))
+            if change=='other':bad.paste(f.crop((629,612,675,652)),(950,612))
+            if change=='title':bad.paste('black',(584,232,980,268))
+            reader.begin_frame()
+            with self.subTest(change=change):
+                self.assertIsNone(j._confirm_fusion_pick(bad,reader))
+                self.assertIs(j.fusion_pick,pick)
+        original=ui.line
+        for right in (980,826,854):
+            def wrong(frame,ocr,rect,*args):
+                if rect==(584,232,right,268):return '元素一英雄新宇侠骑士'
+                return original(frame,ocr,rect,*args)
+            with patch.object(ui,'line',wrong):
+                self.assertIsNone(j._confirm_fusion_pick(f,reader))
+        with patch.object(j,'brave_fade',None):
+            self.assertIsNone(j._confirm_fusion_pick(f,reader))
+        reader.begin_frame()
+        self.assertEqual(game.step(f,reader),(ui.px(811,901),'确认选择'))
+        self.assertFalse(j.waiting or j.fusion_pick or j.brave_fade)
+        self.assertIsNone(game.step(read('wait-2'),reader))
