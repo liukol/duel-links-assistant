@@ -804,6 +804,53 @@ def attack_arrow(frame,x,y):
     return np.count_nonzero((widths>=6)&(widths<=26))>=9
 
 
+def _attack_strip(frame,lane):
+    x,y=lane
+    return np.asarray(frame.crop((x-17,y+50,x+17,y+72)),dtype=np.int16)
+
+
+def _logged_direct_attacker(frame,reader,turn,enemies):
+    """Dim arrows can disappear behind the chain menu. Cross-check THIS attack."""
+    import cv2
+    if (not turn or frame is None or frame.size!=(1626,971) or reader is None
+            or _picker_ready(frame) is not False
+            or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+            or line(frame,reader,(921,101,1067,127),.90)!='对手战斗步骤'
+            or line(frame,reader,(483,531,690,553),.90)!='对手宣告了战斗。'
+            or line(frame,reader,(482,554,881,582),.90)!='要发动卡的效果吗?'
+            or line(frame,reader,(1189,817,1218,834),.90)!='对手'
+            or line(frame,reader,(1250,866,1304,892),.90)!='攻击'):return None
+    # The bottom log row must end at our portrait, not another card.
+    avatar=np.asarray(frame.crop((1520,115,1598,192)))
+    victim=np.asarray(frame.crop((1462,832,1509,884)))
+    if victim.std()<22 or cv2.matchTemplate(avatar,victim,cv2.TM_CCOEFF_NORMED).max()<.90:return None
+    # Match the printed attacker to ONE field portrait, including the two
+    # shared lanes. An unread ATK or a duplicate portrait cannot break a tie.
+    logged=np.asarray(frame.crop((1178,827,1229,879)))
+    scores=[]
+    for lane in ((714,329),(813,329),(912,329),(714,425),(912,425)):
+        tile=_attack_strip(frame,lane)[::-1,::-1].astype(np.uint8)
+        score=max(cv2.matchTemplate(logged,cv2.resize(tile,(w,round(w*22/34))),
+                                    cv2.TM_CCOEFF_NORMED).max() for w in (25,27,29)) if tile.std()>22 else 0
+        scores.append((score,lane))
+    scores.sort(reverse=True)
+    score,lane=scores[0]
+    if score<.80 or score-scores[1][0]<.14:return None
+    # Reject stale log rows: a narrow tinted trail must still connect this
+    # exact lane to our side through the translucent picker. Compare both
+    # shoulders locally; never lower the normal field-wide red threshold.
+    x,y=lane
+    rows=np.arange(585,765)
+    cols=np.rint(813+(x-813)*(815-rows)/(815-y-58)).astype(int)
+    pixels=np.asarray(frame.crop((680,585,946,765)),dtype=np.int16)
+    red=pixels[:,:,0]-pixels[:,:,1:].max(axis=2)
+    trail=red[(rows-585)[:,None],(cols-680)[:,None]+np.arange(-15,16)]
+    middle=np.median(trail[:,11:20],axis=1)
+    sides=np.maximum(np.median(trail[:,:6],axis=1),np.median(trail[:,-6:],axis=1))
+    if ((middle>9)&(middle>sides+9)).mean()<.60:return None
+    return next((unit for unit in enemies if unit[1]==lane),None)
+
+
 def target_slot(frame,reader,power,*,strongest=False,intercept=False,preferred=None,strict=False,defending=False):
     """Match a face-up attacker to its portrait in the legal target list."""
     import cv2
@@ -1387,6 +1434,7 @@ class Jaden:
         self.fusion_source=None
         self.chain_context=None
         self.chain_target=None
+        self.direct_break=None
         self.observed_turn=None
         self.disruption_context=None
         self.disruption_tried=set()
@@ -1409,6 +1457,7 @@ class Jaden:
     def begin(self,turn):
         if self.routes:self.routes.begin()
         self.turn=turn
+        self.direct_break=None
         self.panel_pick=None
         self.goal_sample=None
         self.goal_preserved=False
@@ -1550,6 +1599,38 @@ class Jaden:
         # controller commits to leave the window or begins a new turn.
         self.panel_pick=None
         return (point or px(515,927)),label
+
+    def _direct_break_choice(self,frame,reader,guarded):
+        # Cost is already paid. Neither the strongest monster nor the first
+        # legal card is a substitute for the attack that armed this receipt.
+        turn,lane,art=self.direct_break
+        if (turn!=self.observed_turn or turn==self.turn
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+                or line(frame,reader,(921,101,1067,127),.90)!='对手战斗步骤'
+                or _picker_heading(frame,reader)!=('destroy','选择卡并将其破坏。')):return None
+        ready=_picker_ready(frame)
+        if ready is None:return None
+        if ready:
+            # A blue button alone may refer to an old or preselected slot.
+            if self._same_panel_pick(frame,reader,'destroy'):
+                self.effect=self.direct_break=self.disruption_context=self.panel_pick=None
+                self.state='scan'
+                return px(811,901),'确认干扰目标'
+        elif np.abs(_attack_strip(frame,lane)-art).mean()<8:
+            pos=target_slot(frame,reader,100000,preferred=lane,strict=True)
+            if pos and _picker_slot(pos) in legal_enemy_slots(frame):
+                if not self.panel_pick:
+                    self.action_time=time.monotonic()
+                    return self._remember_panel(frame,pos,'destroy','雷破 · 拦截直击怪兽',guarded)
+                if (self.panel_pick[:3]==('destroy',turn,_picker_slot(pos))
+                        and time.monotonic()-self.action_time<1.5):return None
+        if line(frame,reader,(482,903,542,945),.90)=='取消':
+            self.effect=self.direct_break=self.disruption_context=None
+            return self._cancel_panel('取消未核实的雷破直击目标')
+        if lane not in self.disruption_tried:
+            self.disruption_tried.add(lane)
+            logging.warning('direct-break: 请接手，直击目标未核实且不能取消 turn=%s lane=%s',turn,lane)
+        return None
 
     def _cyclone_choice(self,frame,reader,title):
         # Only Cyclone's own destruction prompt restricts the grid to spells
@@ -2190,6 +2271,7 @@ class Jaden:
                 if time.monotonic()-self.action_time<2.5:return None
                 self.chain_choice=None
                 self.chain_context=None
+                self.direct_break=None
                 return self._cancel_panel('放弃未确认的连锁')
             # The chain question wraps to two lines. Reading both as a
             # single line can merge the attacking player with the footer.
@@ -2222,12 +2304,16 @@ class Jaden:
                 if end and not circle and any(name=='cyclone' for name,_ in cards) and enemy_backrow_visible(frame):
                     context='backrow'
                     candidates=('cyclone',)
-                if attack and not circle and any(name=='book' for name,_ in cards):
+                direct=None
+                if attack and not circle and any(name in ('book','trap') for name,_ in cards):
                     enemies=list(field_stats(frame,reader,True))
-                    allies=list(field_stats(frame,reader))
                     marked=enemies if len(enemies)==1 else [unit for unit in enemies if attack_arrow(frame,*unit[1])]
-                    if len(marked)==1:
+                    if not marked and len(enemies)>1 and self.turn and self.observed_turn!=self.turn:
+                        direct=_logged_direct_attacker(frame,reader,self.observed_turn,enemies)
+                        if direct:marked=[direct]
+                    if len(marked)==1 and any(name=='book' for name,_ in cards):
                         power,responding_to=marked[0]
+                        allies=list(field_stats(frame,reader))
                         context=quick_window(title,True,False,(0,False),power,
                                              max((p for p,_ in allies),default=0))
                     if context=='dangerous_attack':
@@ -2244,6 +2330,8 @@ class Jaden:
                         if not choice:continue
                         self.chain_choice=key,label
                         if key=='cyclone':self.cyclone_target=None
+                        self.direct_break=((self.observed_turn,direct[1],_attack_strip(frame,direct[1]))
+                                           if direct and key=='trap' else None)
                         self.chain_target=responding_to if key=='book' else None
                         self.chain_context=context if key in ('book','cyclone','trap') else None
                         self.interrupt_aliases=interrupt if key=='trap' and context=='named_break' else ()
@@ -2256,6 +2344,9 @@ class Jaden:
         if self.effect=='cyclone':
             if ok not in ('确定','确认','决定'):return None
             return self._cyclone_choice(frame,reader,title)
+        if self.effect=='trap' and self.direct_break and not self.discard:
+            if ok not in ('确定','确认','决定'):return None
+            return self._direct_break_choice(frame,reader,guarded)
         if (title.startswith(('选择卡并将其破坏','选择要破坏的卡','选择要破坏的魔法'))
                 and (self.effect!='trap' or not legal_enemy_slots(frame))):
             return None
@@ -2269,6 +2360,7 @@ class Jaden:
                 return command
             if self.discard:title+=line(frame,reader,(708,515,923,542),.55)
             discarding=self.discard and any(k in title for k in ('丢弃','弃掉','舍弃','手牌','手卡','扔掉','送去墓地'))
+            if self.direct_break and self.discard and not discarding:return None
             if self.effect=='earth' and self.twin_bounce:
                 twins=[s for s in legal_enemy_slots(frame) if _dragon_slot(frame,reader,s,'twin')]
                 if len(twins)!=1:return None
@@ -2304,6 +2396,7 @@ class Jaden:
                 else:
                     self.effect=None
                     self.disruption_context=None
+                    self.direct_break=None
                 self.state='scan'
                 self.panel_pick=None
                 return px(811,901),'确认弃牌' if discarding else '确认干扰目标'
