@@ -1,4 +1,4 @@
-"""Missing second material receipt and later real attack: rounds 4 and 6."""
+"""Replay rounds 4 and 6 through both observed and missed second materials."""
 from copy import copy
 import os
 from pathlib import Path
@@ -34,7 +34,31 @@ class StaleBraveAttackArchive(unittest.TestCase):
         stem=f'{n:03d}' if isinstance(n,int) else n
         with Image.open(self.root/(stem+'.png')) as src:return src.convert('RGB')
 
-    def replay(self,turn,skip_pose=False):
+    def confirm_alius(self,g,j,grid,turn):
+        # #18 was manually advanced before a selected frame was saved. Only
+        # this confirmation is composited, as in test_jaden_brave_second.
+        donor=Path(os.environ.get('JADEN_BRAVE_SECOND_CONFIRM_FRAME',
+                                  self.root.parent/'150831-1233a3c'/'132.png'))
+        if not donor.is_file():self.skipTest('need the selected Alius donor frame')
+        pos,label=g.step(grid,self.reader)
+        self.assertEqual(label,'选择融合素材 · alias')
+        self.assertEqual(ui._picker_slot(pos),(545,639))
+        self.assertEqual(j.fusion_pick[:6],(turn,'fusion','alias',545,638,'deck'))
+        selected=grid.copy()
+        with Image.open(donor) as src:
+            blue=src.convert('RGB')
+            self.assertTrue(ui._selected_own_slot(blue,545,638))
+            for box in ((25,550,352,588),(584,232,980,268),(672,865,953,939),
+                        (505,609,512,666),(579,609,586,666)):
+                selected.paste(blue.crop(box),box[:2])
+        self.reader.begin_frame()
+        self.assertEqual(g.step(selected,self.reader),(ui.px(811,901),'确认选择'))
+        self.assertFalse(j.waiting)
+        self.assertIsNone(j.fusion_pick)
+        self.assertIsNone(j.brave_proof)
+        self.assertEqual(j.materials,['neos','alias'])
+
+    def replay(self,turn,skip_pose=False,*,automatic=False):
         g=ui.OrbSession(None,{'deck':{'manual_profile':None}},
                         SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
         g.stage='match'
@@ -56,19 +80,44 @@ class StaleBraveAttackArchive(unittest.TestCase):
             if i==9:
                 proof=('neos',turn,'fusion')
                 self.assertEqual(j.brave_proof,proof)
-                self.assertIsNone(g.step(self.frame(material_wait),self.reader))
-                self.assertEqual(j.brave_proof,proof)
+                grid=self.frame(material_wait)
+                if automatic:
+                    self.confirm_alius(g,j,grid,turn)
+                else:
+                    # Simulate a missed selection: withhold the footer, then
+                    # the player completes this step before the next frame.
+                    grid.paste('white',(692,883,931,919))
+                    self.assertIsNone(g.step(grid,self.reader))
+                    self.assertEqual(j.brave_proof,proof)
+                    self.assertIsNone(j.fusion_pick)
+                    self.assertEqual(j.materials,['neos'])
                 if skip_pose:continue
             action=g.step(self.frame(n),self.reader)
             self.assertEqual(action[1],label,n)
             if i in (12,17):
-                self.assertEqual(j.brave_proof,('neos',turn,'fusion'))
+                self.assertEqual(j.brave_proof,None if automatic else ('neos',turn,'fusion'))
         self.assertEqual(j.pending_attacker,(912,508))
-        if skip_pose:
+        if automatic:
+            self.assertFalse(j._stale_brave_material())
+        elif skip_pose:
             self.assertEqual(j.brave_right_bridge,('cast',turn,j.brave_right_bridge[2]))
         else:
             self.assertEqual(j.brave_right_bridge,('issued',turn,power))
         return g,j
+
+    def test_confirmed_second_material_uses_normal_attack_not_stale_bridge(self):
+        for turn,names in ((4,('wait-7','wait-7-after-079')),(6,('wait-9','wait-9-after-109'))):
+            g,issued=self.replay(turn,automatic=True)
+            for stem in names:
+                with self.subTest(turn=turn,frame=stem):
+                    j=g.turns=copy(issued)
+                    self.assertEqual(j.planned_defender,(714,425))
+                    with patch.object(j,'_brave_attack_completed',
+                                      side_effect=AssertionError('unexpected stale bridge')):
+                        choice=g.step(self.frame(stem),self.reader)
+                    self.assertEqual(choice[0],ui.px(545,639))
+                    self.assertIsNone(j.brave_proof)
+                    self.assertEqual(j.materials,['neos','alias'])
 
     def test_t4_and_t6_both_real_wait_images_resume_ordinary_attack(self):
         for turn,names in ((4,('wait-7','wait-7-after-079')),(6,('wait-9','wait-9-after-109'))):
