@@ -1,7 +1,9 @@
 """Local, same-frame evidence for two otherwise ambiguous battle decisions."""
+import re
+
 import numpy as np
 
-from duel_layout_evidence import opaque_picker_rails
+from duel_layout_evidence import opaque_picker_rails, wrapped_picker_rails
 
 
 def _enlarged(frame, reader, rect, minimum):
@@ -66,3 +68,74 @@ def zero_atk_target(bot,frame,reader,legal):
     pos=target_slot(frame,reader,bot.attack_power,preferred=lane,strict=True,
                     seen_attackers=((0,lane),))
     return pos if pos and _picker_slot(pos) in legal else None
+
+
+def _linked_log_lane(frame,log_box,lanes,art_box,*,enemy=False):
+    """Require a single field counterpart to the art in this attack row."""
+    import cv2
+
+    log=np.asarray(frame.crop(log_box))
+    a,b,c,d=art_box
+    scores=[]
+    for x,y in lanes:
+        tile=np.asarray(frame.crop((x+a,y+b,x+c,y+d)))
+        if enemy:tile=tile[::-1,::-1]
+        score=max(float(cv2.matchTemplate(log,cv2.resize(tile,(w,round(w*(d-b)/(c-a)))),
+                                          cv2.TM_CCOEFF_NORMED).max())
+                  for w in (23,25,27,29,31,33)) if tile.std()>22 else 0
+        scores.append((score,(x,y)))
+    scores.sort(reverse=True)
+    score,lane=scores[0]
+    return lane if score>.79 and score-scores[1][0]>.14 else None
+
+
+def _our_lp(frame,reader):
+    from PIL import Image
+    from orb_duel import line
+
+    panel=frame.crop((987,723,1152,842))
+    with_label=panel.rotate(-16,expand=True,resample=Image.Resampling.BICUBIC)
+    digits=panel.rotate(-14,expand=True,resample=Image.Resampling.BICUBIC)
+    token=line(with_label,reader,(27,53,175,100),.92)
+    if not re.fullmatch(r'LP:[1-9][0-9]{0,4}',token):return None
+    value=token[3:]
+    return int(value) if line(digits,reader,(55,54,178,98),.97)==value else None
+
+
+def lethal_book_attacker(frame,reader,turn):
+    """A sub-threshold attack is urgent only if its actual target loses our LP."""
+    from orb_duel import _attacking_sword, _picker_ready, line
+
+    if (not turn or frame is None or reader is None or frame.size!=(1626,971)
+            or not wrapped_picker_rails(frame) or _picker_ready(frame) is not False
+            or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
+            or line(frame,reader,(921,101,1067,127),.90)!='对手战斗步骤'
+            or line(frame,reader,(483,531,690,553),.90)!='对手宣告了战斗。'
+            or line(frame,reader,(482,554,881,582),.90)!='要发动卡的效果吗?'
+            or line(frame,reader,(1189,817,1218,834),.90)!='对手'
+            or line(frame,reader,(1471,816,1493,832),.90)!='你'
+            or line(frame,reader,(1250,866,1304,892),.90)!='攻击'):return None
+    life=_our_lp(frame,reader)
+    if life is None:return None
+    enemies=((714,329),(813,329),(912,329),(714,425),(912,425))
+    allies=tuple((x,y) for y in (508,607) for x in (714,813,912))
+    attacker=_linked_log_lane(frame,(1178,827,1229,879),enemies,(-21,40,11,67),enemy=True)
+    # This sword has to be physically attached to the same card. A scrolled
+    # prior combat row can contain both portraits but is not this attack.
+    if not attacker or not _attacking_sword(frame,attacker[0],attacker[1]+173):return None
+    x,y=attacker
+    p=line(frame,reader,(x-48,y-12,x+48,y+12),.90)
+    if (not re.fullmatch(r'ATK[1-9][0-9]{0,4}',p) or int(p[3:])<life
+            or not re.fullmatch(r'[0-9]{1,5}',line(frame,reader,(x-46,y+8,x+44,y+29),.90))):
+        return None  # numeric DEF also excludes a visible Link rating
+    victim=_linked_log_lane(frame,(1458,829,1509,879),allies,(-15,-62,16,-33))
+    if not victim:return None
+    x,y=victim
+    shown=line(frame,reader,(x-48,y-12,x+48,y+12),.90)
+    if re.fullmatch(r'ATK[0-9]{1,5}',shown):
+        power=int(shown[3:])
+    elif _isolated_zero_atk(frame,reader,victim):
+        power=0
+    else:
+        return None  # attack position itself is not confirmed
+    return attacker if int(p[3:])-power>=life else None

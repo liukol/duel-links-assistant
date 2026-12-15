@@ -1831,9 +1831,9 @@ class Jaden:
 
     def begin(self,turn):
         if self.routes:self.routes.begin()
-        if self.chain_context=='junk_converter':
+        if self.chain_context in ('junk_converter','lethal_attack'):
             self.chain_choice=self.chain_context=self.chain_target=None
-        if self.disruption_context=='junk_converter':
+        if self.disruption_context in ('junk_converter','lethal_attack'):
             self.effect=self.disruption_context=self.chain_target=None
         self.turn=turn
         if self.direct_break:
@@ -3275,6 +3275,13 @@ class Jaden:
                      self.observed_turn,pick[0])
 
     def modal(self,frame,reader):
+        if ((self.chain_context=='lethal_attack' or self.disruption_context=='lethal_attack')
+                and self.turn and self.observed_turn and self.observed_turn>self.turn+1
+                and line(frame,reader,(973,61,1050,103),.90)==f'回合{self.observed_turn}'):
+            # A verified later turn cannot still be resolving this attack.
+            if self.chain_context=='lethal_attack':self.chain_choice=self.chain_context=None
+            if self.disruption_context=='lethal_attack':self.effect=self.disruption_context=None
+            self.chain_target=self.panel_pick=None
         self._expire_fusion_on_opponent_turn(frame,reader)
         secondary=self.routes.secondary if self.routes else None
         if secondary and secondary.busy:
@@ -3456,7 +3463,7 @@ class Jaden:
                     # the same unique marked own field slot/art and exact
                     # 月之书 in BOTH the compact detail and left title crops.
                     if (not correct and key=='book' and guarded and self.panel_pick
-                            and self.panel_pick[-1] and self.chain_context=='dangerous_attack'
+                            and self.panel_pick[-1] and self.chain_context in ('dangerous_attack','lethal_attack')
                             and self.chain_target is not None and self.observed_turn!=self.turn
                             and self.set_turn.get('book')!=self.observed_turn
                             and not self.effect and not self.discard
@@ -3485,6 +3492,7 @@ class Jaden:
                         return px(811,901),'发动'+label
                 if time.monotonic()-self.action_time<2.5:return None
                 self.chain_choice=None
+                if self.chain_context=='lethal_attack':self.chain_target=None
                 self.chain_context=None
                 self.direct_break=None
                 self.converter_proof=None
@@ -3536,7 +3544,15 @@ class Jaden:
                         allies=list(field_stats(frame,reader))
                         context=quick_window(title,True,False,(0,False),power,
                                              max((p for p,_ in allies),default=0))
-                    if context=='dangerous_attack':
+                    if (context is None and witness and not self.panel_pick
+                            and 0<self.set_turn.get('book',0)<=self.turn
+                            and sum(name=='book' for name,_ in cards)==1):
+                        from jaden_battle_evidence import lethal_book_attacker
+                        attacker=lethal_book_attacker(frame,reader,self.observed_turn)
+                        if attacker:
+                            context='lethal_attack'
+                            responding_to=attacker
+                    if context in ('dangerous_attack','lethal_attack'):
                         # Don't discard a card to stop an attack Book can stop for free.
                         candidates=('book',)+candidates
                 for key in candidates:
@@ -3546,14 +3562,16 @@ class Jaden:
                         if key!='gardna' and card_side(frame,round(pos[0]*1626),round(pos[1]*971))!='own':continue
                         if key in ('book','cyclone') and self.observed_turn is not None and self.set_turn.get(key)==self.observed_turn:
                             continue
-                        choice=self._remember_panel(frame,pos,'chain','选择'+label,guarded,key)
+                        choice=self._remember_panel(frame,pos,'chain','选择'+label,
+                                                    guarded or (key=='book' and context=='lethal_attack'),key)
                         if not choice:continue
                         self.chain_choice=key,label
                         if key=='cyclone':self.cyclone_target=None
                         self.direct_break=((self.observed_turn,direct[1],_attack_strip(frame,direct[1]))
                                            if direct and key=='trap' else None)
                         self.chain_target=responding_to if key=='book' else None
-                        self.chain_context=context if key in ('book','cyclone','trap') else None
+                        self.chain_context=context if key=='book' or (key in ('cyclone','trap')
+                                                                    and context!='lethal_attack') else None
                         self.interrupt_aliases=interrupt if key=='trap' and context=='named_break' else ()
                         self.action_time=time.monotonic()
                         return choice
@@ -3570,6 +3588,16 @@ class Jaden:
         if self.effect=='book' and self.disruption_context=='junk_converter':
             if ok!='确认':return None
             return self._target_converter(frame,reader)
+        lethal_book=self.effect=='book' and self.disruption_context=='lethal_attack'
+        if lethal_book:
+            from duel_layout_evidence import opaque_picker_rails
+            ready=_picker_ready(frame)
+            if (not self.turn or self.observed_turn!=self.turn+1 or not self.chain_target
+                    or not opaque_picker_rails(frame) or ready is None or ok!='确认'
+                    or line(frame,reader,(921,101,1067,127),.90)!='对手战斗步骤'
+                    or _picker_heading(frame,reader)!=('book','选择怪兽变为里侧守备表示。')
+                    or (ready and not self._same_panel_pick(frame,reader,'book'))
+                    or (not ready and self.panel_pick)):return None
         if self.effect!='book' and title.startswith('选择怪兽变为里侧守备表示'):
             return None  # do not re-confirm a stale Book target as a generic OK
         if (title.startswith(('选择卡并将其破坏','选择要破坏的卡','选择要破坏的魔法'))
@@ -3622,6 +3650,7 @@ class Jaden:
                     self.effect=None
                     self.disruption_context=None
                     self.direct_break=None
+                    if lethal_book:self.chain_target=None
                 self.state='scan'
                 self.panel_pick=None
                 return px(811,901),'确认弃牌' if discarding else '确认干扰目标'
@@ -3647,17 +3676,19 @@ class Jaden:
                         self.action_time=time.monotonic()
                         return self._remember_panel(frame,px(*remaining[0]),'destroy','核对雷破打断目标',guarded)
                     return None
+                bound_attack=self.disruption_context in ('dangerous_attack','lethal_attack')
                 pos=target_slot(frame,reader,100000,strongest=True,
                                 intercept=self.effect=='trap',
-                                preferred=self.chain_target if self.disruption_context=='dangerous_attack' else None,
-                                strict=self.disruption_context=='dangerous_attack')
+                                preferred=self.chain_target if bound_attack else None,
+                                strict=bound_attack)
                 group={'trap':'destroy','book':'book','earth':'earth'}.get(self.effect)
                 if pos and any(abs(px(x,y)[0]-pos[0])<.02 and y==639 for x,y in slots):
-                    return self._remember_panel(frame,pos,group,'干扰对手怪兽',guarded)
-                if self.disruption_context=='dangerous_attack' and len(slots)>1:
+                    return self._remember_panel(frame,pos,group,'干扰对手怪兽',guarded or lethal_book)
+                if lethal_book or (bound_attack and len(slots)>1):
                     if line(frame,reader,(482,903,542,945),.62)=='取消':
                         self.effect=None
                         self.disruption_context=None
+                        if lethal_book:self.chain_target=None
                         return self._cancel_panel('取消未核实的攻击怪兽')
                     return None
                 return self._remember_panel(frame,px(*slots[0]),group,'选择对手卡片',guarded)

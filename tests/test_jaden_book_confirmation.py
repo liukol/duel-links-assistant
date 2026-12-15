@@ -71,6 +71,12 @@ class BookChain(unittest.TestCase):
         self.assertEqual(self.j.effect,'book')
         self.assertFalse(self.j.modal(self.frame,None))
 
+    def test_lethal_priority_uses_the_same_exact_book_confirmation(self):
+        self.j.chain_context='lethal_attack'
+        self.assertEqual(self.j.modal(self.frame,None),(ui.px(811,901),'发动月之书'))
+        self.assertEqual(self.j.disruption_context,'lethal_attack')
+        self.assertEqual(self.j.chain_target,(714,425))
+
     def test_wrong_wide_name_does_not_inherit_the_fallback(self):
         self.words[584,232,980,268] = '气旋'
         self.j.action_time = 0
