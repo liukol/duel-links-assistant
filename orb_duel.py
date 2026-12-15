@@ -3249,6 +3249,22 @@ class Jaden:
                 if name=='book' and turn>1:
                     # No Set button means no legal placement; never fall back
                     # to the left Activate button or a partial negative label.
+                    if right=='放置,':
+                        # The wide crop caught a comma beside Set. Re-read
+                        # only that button, never strip arbitrary suffixes.
+                        named=(title=='月之书' and label=='发动效果' and center in ('','效果放')
+                               and self.hand_point is not None and 'book' in self.tried
+                               and self.observed_turn==turn and top=='你行动步骤'
+                               and not (self.waiting or self.effect or self.chain_choice or self.discard
+                                        or self.pending_set_slot or self.pending_trap_hand_count is not None)
+                               and 0<=time.monotonic()-self.action_time<6
+                               and frame is not None and frame.size==(1626,971)
+                               and line(frame,reader,(973,61,1050,103),.90)==f'回合{turn}'
+                               and line(frame,reader,(584,232,720,268),.90)=='月之书'
+                               and line(frame,reader,(25,550,152,588),.90)=='月之书'
+                               and line(frame,reader,(831,730,917,778),.90)=='放置'
+                               and line(frame,reader,(844,735,908,768),.90)=='放置')
+                        if named:right='放置'
                     named=named and (right in set_terms or center in set_terms)
                     if right not in set_terms:right=''
                 if named and (matched(right) or matched(center) or matched(label)):
