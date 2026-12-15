@@ -1251,6 +1251,9 @@ _FUSION_NAMES={'neos':('元素一英雄新宇侠','元素英雄新宇侠'),
               'knight':('元素一英雄新宇侠骑士','元素英雄新宇侠骑士')}
 _SECOND_DECK_BRAVE=('deck-alius-pair','deck-alius-set-gardna')
 
+_BRAVE_RIGHT_SHARED=(912,508)
+_BRAVE_RIGHT_ART='c6868c9b6bedd69b44c4cc3f5a6184be'
+
 
 def _fusion_name(frame,reader,key):
     # Selected-card headings can pick up the background on the right. An
@@ -1778,6 +1781,7 @@ class Jaden:
         self.alt_retry=None
         self.contact=False
         self.brave_proof=None
+        self.brave_right_bridge=None
         self.gardna_finish=None
         self.fusion_pick=None
         self.fusion_retry=None
@@ -1835,6 +1839,7 @@ class Jaden:
         self.observed_turn=turn
         self.contact=False
         self.brave_proof=None
+        self.brave_right_bridge=None
         self.gardna_finish=None
         self.fusion_pick=None
         self.fusion_retry=None
@@ -3050,6 +3055,55 @@ class Jaden:
         exposed=frame.point(lambda channel:min(255,channel*2.38))
         return all(empty_at(exposed,u,334) for u in (714,813,912))
 
+    def _stale_brave_material(self):
+        return (self.observed_turn==self.turn==self.fusion_turn
+                and self.brave_proof==('neos',self.turn,'fusion')
+                and self.fusion_source=='fusion' and self.fusion_type=='brave'
+                and self.materials==['neos'] and not self.contact
+                and not (self.waiting or self.fusion_pick or self.effect or self.discard
+                         or self.chain_choice or self.panel_pick or (self.routes and self.routes.active)))
+
+    def _remember_brave_pose(self,frame,reader,confirm):
+        stage='pose' if confirm else 'cast'
+        if (self.brave_right_bridge!=(stage,self.turn,self.hand_point)
+                or not self._stale_brave_material() or self.target!=('fusion','fusion')
+                or line(frame,reader,(728,340,900,381),.90)!='战斗状态'):
+            return
+        if not confirm:
+            self.brave_right_bridge=('pose',self.turn,self.hand_point)
+        elif (line(frame,reader,(25,550,352,588),.95) in _FUSION_NAMES['brave']
+                and line(frame,reader,(1326,713,1603,734),.93)=='将[元素一英雄新宇侠]送去墓地'):
+            self.brave_right_bridge=('confirmed',self.turn,self.hand_point)
+
+    def _brave_attack_completed(self,frame,reader):
+        # A later, independently verified attack proves the game completed the
+        # fusion, not that we know or selected the missing second material.
+        # This bridge is limited to the observed right shared lane.
+        power=self.attack_power
+        if (self.brave_right_bridge!=('issued',self.turn,power) or not self._stale_brave_material()
+                or self.state!='attack_target' or self.pending_attacker!=_BRAVE_RIGHT_SHARED
+                or self.pending_attacker not in self.attacked or self.set_turn.get('book')!=self.turn):
+            return False
+        from duel_layout_evidence import opaque_picker_rails
+        from jaden_route_vision import _match,valid
+        return (reader is not None and valid(frame) and not phase_visible(frame)
+                and _picker_heading(frame,reader)==('attack','选择怪兽为攻击对象。')
+                and opaque_picker_rails(frame) and _picker_ready(frame) is False
+                and line(frame,reader,(745,882,883,927),.88)=='确认'
+                and legal_enemy_slots(frame)==[(545,639),(652,639)]
+                and line(frame,reader,(973,61,1050,103),.90)==f'回合{self.turn}'
+                and line(frame,reader,(921,101,1067,127),.90)=='你战斗步骤'
+                and _attacking_sword(frame,*_BRAVE_RIGHT_SHARED)
+                and _match(frame,912,468,28,26,_BRAVE_RIGHT_ART,8)
+                and line(frame,reader,(25,550,352,588),.95) in _FUSION_NAMES['brave']
+                and line(frame,reader,(864,496,960,520),.90) in (f'ATK{power}',f'RTK{power}')
+                and line(frame,reader,(866,517,958,540),.88) in ('2000','DEF2000')
+                # These exact wrapped rows identify the current summon, not
+                # an unanchored word seen elsewhere in the scrolled history.
+                and line(frame,reader,(1326,713,1603,734),.96)=='以面朝上攻击状态状态特殊召唤[元素一'
+                and line(frame,reader,(1324,731,1498,752),.93) in ('英雄勇猛新宇侠】','英雄勇猛新宇侠]')
+                and line(frame,reader,(1243,811,1360,837),.95)=='放置[月之书]')
+
     def modal(self,frame,reader):
         secondary=self.routes.secondary if self.routes else None
         if secondary and secondary.busy:
@@ -3111,6 +3165,7 @@ class Jaden:
             if blue_ratio(frame,(594,395,1035,570))>.39 and line(frame,reader,(728,340,900,381),.65)=='战斗状态':
                 if line(frame,reader,(730,604,896,652),.6)!='确认':return None
                 if blue_ratio(frame,(718,609,907,650))>.6:
+                    self._remember_brave_pose(frame,reader,True)
                     self.state='scan'
                     self.position_checked=False
                     if self.knight_floor and self.fusion_type=='knight':
@@ -3129,6 +3184,7 @@ class Jaden:
                         if self.brave_center:
                             self.brave_center.arm(frame,reader,line(frame,reader,(25,550,352,588),.90))
                     return px(813,631),'确认攻击表示'
+                self._remember_brave_pose(frame,reader,False)
                 return px(705,484),'选择攻击表示'
             if self.knight_floor:
                 shared=self.knight_floor.pick(self,frame,reader)
@@ -3206,7 +3262,10 @@ class Jaden:
                 title=expected
         if self.brave_proof and self.brave_proof[0]=='neos':
             expected='选择怪兽移回其拥有者的牌组' if self.brave_proof[2]=='instant' else '选择卡送去墓地'
-            if title.rstrip('。')!=expected:return None
+            if title.rstrip('。')!=expected:
+                if not self._brave_attack_completed(frame,reader):return None
+                self.brave_proof=self.brave_right_bridge=None
+                logging.info('fusion-material: turn=%s 勇猛已实证出场并发起攻击，关闭过时素材等待',self.turn)
         if ok not in ('确定','确认','决定','发动效果') and '选择' in title:
             ok=line(frame,reader,(758,884,868,925),.55)
         if '连锁' in title or ok=='发动效果':
@@ -3924,8 +3983,12 @@ class Jaden:
                 self.fusion_source='fusion'
                 self.earth_checked=False
                 self.fusion_turn=turn
-                if (self.neos_floor and title=='新宇结合' and label=='发动效果'
-                        and line(frame,reader,(584,232,728,268),.90)=='新宇结合'):
+                exact=(title=='新宇结合' and label=='发动效果'
+                       and line(frame,reader,(584,232,728,268),.90)=='新宇结合')
+                if exact and self.brave_right_bridge==('vacant',turn,self.hand_point):
+                    self.brave_right_bridge=('cast',turn,self.hand_point)
+                else:self.brave_right_bridge=None
+                if self.neos_floor and exact:
                     self.pending_neos_slot=('spell',time.monotonic())
                 else:self.neos_floor=self.pending_neos_slot=None
                 self._arm_landing(frame,reader)
@@ -4090,6 +4153,13 @@ class Jaden:
                             self.left_attack_menu=(turn,(x,y),self.attack_power,digits)
                     if self.pending_attacker:
                         self.attacked.add(self.pending_attacker)
+                    if (self.brave_right_bridge and self.brave_right_bridge[:2]==('confirmed',turn)
+                            and self._stale_brave_material() and attack=='攻击'
+                            and self.pending_attacker==_BRAVE_RIGHT_SHARED
+                            and self.attack_power in (3400,3600) and top=='你战斗步骤'
+                            and _fusion_name(frame,reader,'brave')
+                            and line(frame,reader,(747,266,884,306),.94)==f'ATK/{self.attack_power}'):
+                        self.brave_right_bridge=('issued',turn,self.attack_power)
                     self.state='attack_target'
                     self.action_time=time.monotonic()
                     return point,'发动攻击'
@@ -4372,6 +4442,13 @@ class Jaden:
                 if action=='support' and name=='cyclone' and not self.cyclone_ready:continue
                 self.target=action,name
                 self.hand_point=point
+                if action=='fusion':
+                    self.brave_right_bridge=None
+                    if (name=='fusion' and self.observed_turn==turn and turn>1 and frame is not None
+                            and frame.size==(1626,971) and reader is not None):
+                        from jaden_lane_evidence import empty_at
+                        if empty_at(frame,912,424):
+                            self.brave_right_bridge=('vacant',turn,point)
                 self._remember_zones(frame,reader)
                 self.gardna_finish=None
                 self.neos_floor=self.pending_neos_slot=None
