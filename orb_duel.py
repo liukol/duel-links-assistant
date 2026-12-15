@@ -736,6 +736,93 @@ def _dragon_art(frame,x,y,key,*,field=False):
     return np.corrcoef(a,b)[0,1]>(.88 if field or key=='alternative' else .79)
 
 
+_JUNK_SUMMON='对手成功地特殊召唤了一个怪兽。'
+
+
+def _junk_landing(frame,reader,turn):
+    """Only the latest opponent DEF revival, not a name in old log text."""
+    from duel_layout_evidence import wrapped_picker_rails
+    if not (wrapped_picker_rails(frame)
+            and line(frame,reader,(482,529,881,553),.90)==_JUNK_SUMMON
+            and line(frame,reader,(482,554,665,582),.90)=='要发动卡的效果吗?'
+            and line(frame,reader,(921,101,1067,127),.90)=='对手行动步骤'
+            and line(frame,reader,(973,61,1050,103),.88)==f'回合{turn}'
+            and line(frame,reader,(1230,93,1380,137),.94)=='不动游星'
+            and line(frame,reader,(1273,810,1309,833),.90)=='对手'
+            and line(frame,reader,(1188,580,1218,598),.90)=='对手'
+            and line(frame,reader,(1245,576,1430,606),.90)=='[废品同步士]的效果发动'):
+        return False
+    # The international client's Chinese log repeats 状态 and wraps the name.
+    return (line(frame,reader,(1333,809,1610,835),.90) in
+            ('以面朝上守备状态状态特殊召唤[废品转','以面朝上守备状态特殊召唤[废品转')
+            and line(frame,reader,(1333,831,1390,856),.82)=='换者]')
+
+
+# Lower-left 6x6 colour signature of Quickdraw's separately named log portrait.
+# The level badge obscures the opposite corner of each monster on the board.
+_QUICKDRAW_DEF=bytes.fromhex(
+    '7077778d819c3e4b7e3269a3554e6f974b525d606a6e4e734b2c4536374b2c3c5e80455f'
+    '916b569366629a67545f3a3f37517373527aa8875cad826c7149525f434e48666e647373'
+    '897b66a6847d8965976e19366e4b5d7c6d66acb4ae909b9a86779d812d556f0c23955169')
+
+
+def _junk_field_art(frame,lane,portrait,*,defending=True):
+    import cv2
+    x,y=lane
+    left=x+2*((813-x)//99)-(17 if defending else 23)
+    top=y+(44 if defending else 50)
+    tile=np.asarray(frame.crop((left,top,left+28,top+25)))
+    sample=cv2.resize(tile,(6,6),interpolation=cv2.INTER_AREA).astype(float).ravel()
+    if portrait is _QUICKDRAW_DEF:
+        ref=np.frombuffer(portrait,dtype=np.uint8)
+    else:
+        # The log and the picker share orientation; the mat is upside down.
+        lower=cv2.resize(portrait[::-1,::-1],(45,45))[20:,:28]
+        ref=cv2.resize(lower,(6,6),interpolation=cv2.INTER_AREA).ravel()
+    return (sample.std()>16 and ref.std()>16 and np.abs(sample-ref).mean()<24
+            and np.corrcoef(sample,ref)[0,1]>.83)
+
+
+def _junk_material(frame,reader):
+    """Lock the one shared non-tuner, not whichever tuner has more ATK."""
+    attack=list(field_stats(frame,reader,True))
+    defense=sorted(enemy_defenders(frame,reader,attack))
+    if ([n for n,_ in attack]!=[1300] or [n for n,_ in defense]!=[200,1400]
+            or {lane for _,lane in attack+defense}!={(714,329),(813,329),(912,329)}):
+        return None
+    tuner=attack[0][1]
+    target,quick=(lane for _,lane in defense)
+    x,y=tuner
+    portrait=np.asarray(frame.crop((1266,836,1304,874)))
+    if (line(frame,reader,(x-3,y+9,x+51,y+31),.85)!='500'
+            or line(frame,reader,(x+30,y+31,x+54,y+56),.86)!='3'
+            or line(frame,reader,(quick[0]-48,317,quick[0]+48,341),.87)!='700'
+            or line(frame,reader,(target[0]-48,317,target[0]+48,341),.87)!='400'
+            or line(frame,reader,(target[0]+30,360,target[0]+54,385),.88)!='2'
+            or not _junk_field_art(frame,tuner,np.asarray(frame.crop((1184,598,1222,636))),defending=False)
+            or not _junk_field_art(frame,quick,_QUICKDRAW_DEF)
+            or not _junk_field_art(frame,target,portrait)):
+        return None
+    return target,portrait
+
+
+def _converter_slot(frame,reader,portrait):
+    """A horizontal enemy portrait must be unique, even among friendly cards."""
+    import cv2
+    sample=cv2.GaussianBlur(cv2.resize(portrait,(51,51)),(5,5),1)
+    scores=[]
+    for y in (639,757):
+        for x in (545,652,759,866,973,1080):
+            tile=np.asarray(frame.crop((x-35,y-35,x+35,y+35)))
+            score=cv2.matchTemplate(cv2.GaussianBlur(tile,(5,5),1),sample,cv2.TM_CCOEFF_NORMED)
+            scores.append((float(score.max()),(x,y)))
+    scores.sort(reverse=True)
+    best,(x,y)=scores[0]
+    if (best>.80 and scores[1][0]<.68 and y==639 and card_side(frame,x,y)=='enemy'
+            and line(frame,reader,(x+3,583,x+20,606),.90)=='2'):
+        return x,y
+
+
 def _visible_twin(frame,reader):
     if frame is None or reader is None:return False
     for x,y in ((714,329),(813,329),(912,329),(714,425),(912,425)):
@@ -1435,6 +1522,7 @@ class Jaden:
         self.chain_context=None
         self.chain_target=None
         self.direct_break=None
+        self.converter_proof=None
         self.observed_turn=None
         self.disruption_context=None
         self.disruption_tried=set()
@@ -1456,9 +1544,14 @@ class Jaden:
 
     def begin(self,turn):
         if self.routes:self.routes.begin()
+        if self.chain_context=='junk_converter':
+            self.chain_choice=self.chain_context=self.chain_target=None
+        if self.disruption_context=='junk_converter':
+            self.effect=self.disruption_context=self.chain_target=None
         self.turn=turn
         self.direct_break=None
         self.panel_pick=None
+        self.converter_proof=None
         self.goal_sample=None
         self.goal_preserved=False
         self.observed_turn=turn
@@ -2062,6 +2155,59 @@ class Jaden:
             if not _picker_identity(frame,reader,key):return False
         return True
 
+    def _choose_converter_book(self,frame,reader):
+        if (not self.turn or self.observed_turn!=self.turn+1 or self.effect or self.discard
+                or self.panel_pick or self.chain_choice or self.waiting
+                or not 0<self.set_turn.get('book',0)<=self.turn
+                or not _junk_landing(frame,reader,self.observed_turn)
+                or _picker_ready(frame) is not False):
+            return None
+        books=[pos for name,pos in card_matches(frame) if name=='book']
+        if len(books)!=1:return None
+        proof=_junk_material(frame,reader)
+        if proof is None:return None
+        choice=self._remember_panel(frame,books[0],'chain','选择月之书',True,'book')
+        if not choice:return None
+        self.chain_choice=('book','月之书')
+        self.chain_context='junk_converter'
+        self.chain_target=proof[0]
+        self.converter_proof=(self.observed_turn,*proof)
+        self.action_time=time.monotonic()
+        return choice
+
+    def _target_converter(self,frame,reader):
+        from duel_layout_evidence import opaque_picker_rails
+        if (not self.converter_proof or self.converter_proof[:2]!=(self.observed_turn,self.chain_target)
+                or self.discard or not opaque_picker_rails(frame)
+                or line(frame,reader,(921,101,1067,127),.90)!='对手行动步骤'
+                or line(frame,reader,(973,61,1050,103),.88)!=f'回合{self.observed_turn}'
+                or line(frame,reader,(482,538,757,570),.90)!='选择怪兽变为里侧守备表示。'):
+            return None
+        _,lane,portrait=self.converter_proof
+        ready=_picker_ready(frame)
+        slot=_converter_slot(frame,reader,portrait)
+        if (ready is False and slot and not self.panel_pick
+                and _junk_field_art(frame,lane,portrait)
+                and (200,lane) in enemy_defenders(frame,reader,())
+                and len(legal_enemy_slots(frame))==3):
+            # Card details zoom the mat after selection, so bind the visible
+            # lane to a legal portrait now and recheck that portrait at OK.
+            self.action_time=time.monotonic()
+            return self._remember_panel(frame,px(*slot),'book','月之书 · 盖废品转换者',True)
+        if (ready and slot and self.panel_pick and self.panel_pick[2]==slot
+                and self._same_panel_pick(frame,reader,'book')
+                and line(frame,reader,(584,232,728,268),.90)=='废品转换者'
+                and line(frame,reader,(25,550,152,588),.90)=='废品转换者'):
+            self.effect=self.disruption_context=self.panel_pick=None
+            self.converter_proof=self.chain_target=None
+            self.state='scan'
+            return px(811,901),'确认干扰目标'
+        # Never fall through to highest ATK or the first legal opponent card.
+        if time.monotonic()-self.action_time>2.5 and line(frame,reader,(482,903,542,945),.90)=='取消':
+            self.effect=self.disruption_context=self.chain_target=self.converter_proof=None
+            return self._cancel_panel('取消未核实的同调素材')
+        return None
+
     def _weak_picker(self,frame,reader):
         """Read layout, step, action and control independently of the board.
         False: no picker. None: a picker exists, but is not safe to operate.
@@ -2079,7 +2225,11 @@ class Jaden:
         if ok not in ('确认','发动效果'):ok=line(frame,reader,(758,884,868,925),.75)
         if ok=='发动效果':
             if wrapped:
-                if line(frame,reader,(482,554,881,582),.90)!='要发动卡的效果吗?':return None
+                if (line(frame,reader,(482,554,881,582),.90)!='要发动卡的效果吗?'
+                        and not (step=='对手行动步骤' and self.turn and self.observed_turn==self.turn+1
+                                 and line(frame,reader,(482,529,881,553),.90)==_JUNK_SUMMON
+                                 and line(frame,reader,(482,554,665,582),.90)=='要发动卡的效果吗?')):
+                    return None
                 title=line(frame,reader,(483,531,690,553),.90)
                 if (not title and step=='你战斗步骤' and not ready
                         and self.turn==self.observed_turn and self.pending_attacker in self.attacked):
@@ -2235,6 +2385,9 @@ class Jaden:
         if ok not in ('确定','确认','决定','发动效果') and '选择' in title:
             ok=line(frame,reader,(758,884,868,925),.55)
         if '连锁' in title or ok=='发动效果':
+            if (self.disruption_context=='junk_converter' and self.effect=='book'
+                    and ok=='发动效果' and _picker_ready(frame) is True):
+                return None  # the activation detail has not closed yet
             if self.routes and self.routes.approved and ok=='发动效果' and self.observed_turn!=self.turn:
                 self.routes.witness_guards(frame,reader,self.observed_turn,card_matches(frame))
             if self.chain_choice and ok=='发动效果':
@@ -2255,6 +2408,13 @@ class Jaden:
                             and re.fullmatch('对手宣告了战斗。#?',title)
                             and re.fullmatch('之[书書].?',title_card)):
                         correct=True
+                    if self.chain_context=='junk_converter':
+                        correct=(key=='book' and guarded and self.converter_proof
+                                 and self.converter_proof[:2]==(self.observed_turn,self.chain_target)
+                                 and not self.effect and not self.discard and self.turn
+                                 and self.observed_turn==self.turn+1 and 0<self.set_turn.get('book',0)<=self.turn
+                                 and (correct or re.fullmatch('之[书書].?',title_card))
+                                 and _junk_landing(frame,reader,self.observed_turn))
                     if correct:
                         self.panel_pick=None
                         self.chain_choice=None
@@ -2272,6 +2432,7 @@ class Jaden:
                 self.chain_choice=None
                 self.chain_context=None
                 self.direct_break=None
+                self.converter_proof=None
                 return self._cancel_panel('放弃未确认的连锁')
             # The chain question wraps to two lines. Reading both as a
             # single line can merge the attacking player with the footer.
@@ -2288,6 +2449,9 @@ class Jaden:
             # Keep that form read-only until its true target flow is verified.
             if '结束其回合' in title:end=False
             circle=is_circle(title) and any(x in title for x in ('发动','效果','召唤'))
+            if ok=='发动效果' and not (attack or circle or end):
+                choice=self._choose_converter_book(frame,reader)
+                if choice:return choice
             interrupt=break_summon_threat(title)
             if '对手' in title and (attack or end or circle or interrupt) and ok=='发动效果':
                 cards=card_matches(frame)
@@ -2347,6 +2511,11 @@ class Jaden:
         if self.effect=='trap' and self.direct_break and not self.discard:
             if ok not in ('确定','确认','决定'):return None
             return self._direct_break_choice(frame,reader,guarded)
+        if self.effect=='book' and self.disruption_context=='junk_converter':
+            if ok!='确认':return None
+            return self._target_converter(frame,reader)
+        if self.effect!='book' and title.startswith('选择怪兽变为里侧守备表示'):
+            return None  # do not re-confirm a stale Book target as a generic OK
         if (title.startswith(('选择卡并将其破坏','选择要破坏的卡','选择要破坏的魔法'))
                 and (self.effect!='trap' or not legal_enemy_slots(frame))):
             return None
