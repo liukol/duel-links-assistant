@@ -180,7 +180,7 @@ class DuelSettingsScreen:
         self.sleep(.43)
 
     def _scroll(self,direction):
-        self.inputs.scroll((.507,.547),direction,'滚动决斗设置')
+        self.inputs.scroll((.507,.547),direction*7,'滚动决斗设置')
         self.sleep(.37)
 
     def _panel(self,frame):
@@ -215,26 +215,27 @@ class DuelSettingsScreen:
         return None
 
     def open(self):
-        for _ in range(7):
+        visited=set()
+        for _ in range(16):
             frame=self._grab()
             mode,_=self._panel(frame)
             if mode=='duel':
                 return
-            if mode=='general':
-                self._click(924,163,'打开游戏「决斗」设置')
-                continue
-            kind=self._outer(frame)
-            if kind=='help':
-                self._click(813,316,'打开游戏设置')
-            elif kind=='world':
-                self._click(1120,170,'打开游戏帮助及设置')
-            elif kind=='duel_lobby':
-                self._click(1110,925,'从角色对战大厅返回主界面')
-            elif kind=='pvp':
-                self._click(516,924,'从竞技场返回主界面')
-            else:
-                # Animations/map transitions can briefly show no recognized page.
+            stage=mode or self._outer(frame)
+            if not stage or stage in visited:
                 self.sleep(.45)
+                continue
+            visited.add(stage)
+            if stage=='general':
+                self._click(924,163,'打开游戏「决斗」设置')
+            elif stage=='help':
+                self._click(813,316,'打开游戏设置')
+            elif stage=='world':
+                self._click(1120,170,'打开游戏帮助及设置')
+            elif stage=='duel_lobby':
+                self._click(1110,925,'从角色对战大厅返回主界面')
+            elif stage=='pvp':
+                self._click(516,924,'从竞技场返回主界面')
         raise SettingsError('未核实游戏主界面或决斗设置，请回到主界面再试。')
 
     def _seek(self, key=None):
@@ -293,16 +294,19 @@ class DuelSettingsScreen:
             raise SettingsError('重开后决斗设置校验不一致。')
 
     def close(self,to_world=True):
-        for _ in range(5):
+        closed_panel=closed_help=False
+        for _ in range(13):
             frame=self._grab()
             mode,_=self._panel(frame)
-            if mode:
+            if mode and not closed_panel:
+                closed_panel=True
                 self._click(817,842,'关闭游戏设置')
                 continue
             kind=self._outer(frame)
             if kind=='world' or (kind=='help' and not to_world):
                 return
-            if kind=='help':
+            if kind=='help' and not closed_help:
+                closed_help=True
                 self._click(519,923,'关闭游戏帮助页')
                 continue
             self.sleep(.45)

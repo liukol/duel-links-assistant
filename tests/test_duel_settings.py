@@ -162,6 +162,30 @@ class TaskQueuePresetTests(unittest.TestCase):
         self.assertEqual([call.applied(), call.task(), call.input.stop(), call.restored()],trace.mock_calls)
 
 
+class SettingsNavigationTests(unittest.TestCase):
+    def build(self,frames):
+        from duel_settings_screen import DuelSettingsScreen
+        ui=object.__new__(DuelSettingsScreen)
+        seq=iter(frames)
+        ui._grab=lambda:next(seq)
+        ui._panel=lambda f:(f if f in ('general','duel') else None,{})
+        ui._outer=lambda f:f if f in ('world','help','duel_lobby','pvp') else None
+        ui.sleep=lambda delay:None
+        clicks=[]
+        ui._click=lambda x,y,name:clicks.append(name)
+        return ui,clicks
+
+    def test_slow_menu_never_repeats_an_old_coordinate_in_transition(self):
+        ui,clicks=self.build(['world','world',None,'help','help','general','general','duel'])
+        ui.open()
+        self.assertEqual(['打开游戏帮助及设置','打开游戏设置','打开游戏「决斗」设置'],clicks)
+
+    def test_close_ignores_stale_panel_frames(self):
+        ui,clicks=self.build(['duel','duel','help','help','world'])
+        ui.close()
+        self.assertEqual(['关闭游戏设置','关闭游戏帮助页'],clicks)
+
+
 @unittest.skipUnless(os.getenv('DUEL_SETTINGS_REFERENCE_DIR'),'screenshot reference directory not supplied')
 class SettingsScreenshotTests(unittest.TestCase):
     @classmethod
