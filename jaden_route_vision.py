@@ -92,7 +92,7 @@ def turn_ok(frame,reader,turn):
 @dataclass(frozen=True)
 class Scene:
     goal: str
-    life: int
+    life: int | None  # Unknown LP is allowed only for a negative armor veto.
     allies: tuple
     foes: tuple
     free: bool
@@ -112,10 +112,19 @@ def scout(frame,reader,turn):
     gates=_match(frame,912,468,29,26,'815252560b4944c60d3fc1c43efbf11e')
     if not (wall or twin or armor or gates) or not turn_ok(frame,reader,turn):return None
     life=ui.opponent_lp(frame,reader)
-    if not life:return None
+    if not life and not armor:return None
     enemy=dict((pos,power) for power,pos in ui.field_stats(frame,reader,True))
+    blade=armor and enemy.get((714,425),0)>=2800 and _same(frame,reader,(665,433,759,454),'2400')
+    if not life:
+        # Red-Eyes Slash Dragon and a face-up Black Metal Dragon in the
+        # opposing middle back row (+600 ATK) are independent of the LP
+        # banner. Only demote a targeting bounce; never infer damage here.
+        if (blade and enemy[714,425]==3400
+                and _match(frame,813,286,25,24,'dad2d6ec0e5ae93bff80168d0c7e01e3')):
+            return Scene('armor',None,(),(),False)
+        return None
     own=list(ui.field_stats(frame,reader))
-    if armor and enemy.get((714,425),0)>=2800 and _same(frame,reader,(665,433,759,454),'2400'):
+    if blade:
         # Even a possible equipment negate is enough to veto a projected bounce.
         mole=any(p==900 and _identity(frame,reader,*pos)=='mole' for p,pos in own)
         enough=any(p>=life and _own_brave(frame,reader,pos) for p,pos in own)
