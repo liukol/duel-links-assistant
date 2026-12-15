@@ -1787,6 +1787,7 @@ class Jaden:
         self.fusion_retry=None
         self.brave_fade=None
         self.poly_knight_fade=None
+        self.contact_earth_fade=None
         self.resume_grid=()
         self.waiting=False
         self.search_retry=None
@@ -1845,6 +1846,7 @@ class Jaden:
         self.fusion_retry=None
         self.brave_fade=None
         self.poly_knight_fade=None
+        self.contact_earth_fade=None
         self.resume_grid=()
         self.twin_bounce=False
         self.alt_retry=None
@@ -2438,6 +2440,31 @@ class Jaden:
                 and sum(k=='knight' for k in known.values())==1
                 and all(known.get((x,639))=='brave' for x in (759,866)))
 
+    def _same_contact_earth(self,frame,reader):
+        """Miracle Contact: the original EX portrait can pulse green or blue."""
+        from duel_layout_evidence import opaque_picker_rails
+        receipt,badge=self.contact_earth_fade
+        if (receipt.pick is not self.fusion_pick or not 0<=time.monotonic()-receipt.sent<=15
+                or self.target!=('fusion','instant') or self.fusion_turn==self.turn
+                or self.discard or self.resume_grid or (self.routes and self.routes.active)
+                or not opaque_picker_rails(frame) or _picker_ready(frame) is not True
+                or line(frame,reader,(1243,811,1360,837),.90)!='发动[奇迹接触]'):return False
+        slot=receipt.pick[3:5]
+        grid=_FusionRetry._grid(frame)
+        if grid.keys()!=receipt.grid.keys() or slot not in grid:return False
+        marked=[p for p in grid if _selected_own_slot(frame,*p) or _picker_marked(frame,*p,'own')]
+        if marked!=[slot]:return False
+        for p,(side,zone,art) in grid.items():
+            old_side,old_zone,old_art=receipt.grid[p]
+            if (old_side!='own' or (side!='own' and not (p==slot and side is None))
+                    or zone!=old_zone or np.abs(art-old_art).mean()>4):return False
+        # Check the EX glyph inside the animated frame; it may not classify
+        # as a regular deck-zone icon even on the unselected portrait.
+        icon=_extra_icon(frame,*slot)[4:24,2:22]
+        if badge.std()<10 or np.abs(icon-badge).mean()>4:return False
+        known=[_picker_slot(pos) for name,pos in card_matches(frame,extra=True) if name=='earth']
+        return known==[_picker_slot(px(*slot))]
+
     def _confirm_fusion_pick(self,frame,reader):
         turn,source,key,x,y,zone,art,target=self.fusion_pick
         extra=target==key
@@ -2450,17 +2477,28 @@ class Jaden:
                 or frame is None or frame.size!=(1626,971) or large_card(frame)
                 or blue_ratio(frame,(681,876,944,926))<=.61
                 or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
-                or line(frame,reader,(973,61,1050,103),.80)!=f'回合{turn}'
                 or not _fusion_prompt(frame,reader,'extra' if extra else source,confirming=not extra)
                 or (line(frame,reader,(745,882,883,927),.58)!='确认'
                     and line(frame,reader,(758,884,868,925),.55)!='确认')):return None
+        earth_pick=bool(contact and target=='earth' and extra and self.contact_earth_fade)
+        turn_box=(973,61,1050,103)
+        if line(frame,reader,turn_box,.80)!=f'回合{turn}':
+            # The wide T8 label reads correctly but just below .80. Require
+            # agreement with BOTH compact crops, also on the ensuing materials.
+            if (not contact or target!='earth' or self.target!=('fusion','instant')
+                    or self.fusion_turn==turn or (extra and not earth_pick)
+                    or line(frame,reader,turn_box,.76)!=f'回合{turn}'
+                    or not all(line(frame,reader,box,.94)==f'回合{turn}'
+                               for box in ((979,63,1043,99),(984,69,1043,97)))):return None
         selected=[(cx,cy) for cy in (638,757) for cx in (545,652,759,866,973,1080)
                   if _selected_own_slot(frame,cx,cy)]
         same=(selected==[(x,y)] and card_side(frame,x,y)!='enemy'
               and _material_zone(frame,x,y)==zone and np.abs(_fusion_art(frame,x,y)-art).mean()<=4)
         named=_fusion_name(frame,reader,key)
         poly_knight=bool(self.poly_knight_fade and self.poly_knight_fade[0].pick is self.fusion_pick)
-        if poly_knight:
+        if earth_pick:
+            if not named or not self._same_contact_earth(frame,reader):return None
+        elif poly_knight:
             if not named or not self._same_poly_knight_fade(frame,reader):return None
         elif not (same and named):
             if not self._same_faded_brave(frame):return None
@@ -2504,10 +2542,10 @@ class Jaden:
         if key=='neos' and zone!='deck':self.gardna_finish=None
         if strict and key=='neos' and (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader):
             self.brave_proof=('neos',turn,source)
-        self.fusion_retry=None if poly_knight or second_deck else _FusionRetry.arm(self,frame,reader,True)
+        self.fusion_retry=None if poly_knight or second_deck or earth_pick else _FusionRetry.arm(self,frame,reader,True)
         if self.routes:self.routes.receipt(self.fusion_pick)
         self.fusion_pick=None
-        self.brave_fade=self.poly_knight_fade=None
+        self.brave_fade=self.poly_knight_fade=self.contact_earth_fade=None
         self.resume_grid=()
         self.waiting=False
         if extra:self.extra_cover_waits=0
@@ -3780,13 +3818,18 @@ class Jaden:
                     # retry re-send it on a partly obscured grid.
                     self.fusion_retry=(None if spare_field in _SECOND_DECK_BRAVE
                                        else _FusionRetry.arm(self,frame,reader,False))
-                    self.brave_fade=self.poly_knight_fade=None
+                    self.brave_fade=self.poly_knight_fade=self.contact_earth_fade=None
                     if (self.fusion_retry and label=='选择融合怪兽' and name=='brave'
                             and self.fusion_source=='fusion' and self.fusion_pick[5] in (None,'deck')
                             and self.target==('fusion','fusion')):
                         self.brave_fade=(self.fusion_retry,_extra_icon(frame,*self.fusion_pick[3:5]))
                     elif label=='选择融合怪兽' and name=='knight':
                         self._remember_poly_knight_fade(frame,reader)
+                    elif (self.fusion_retry and label=='选择融合怪兽' and name=='earth'
+                          and self.fusion_source=='instant' and self.target==('fusion','instant')
+                          and line(frame,reader,(1243,811,1360,837),.90)=='发动[奇迹接触]'):
+                        badge=_extra_icon(frame,*self.fusion_pick[3:5])[4:24,2:22]
+                        self.contact_earth_fade=(self.fusion_retry,badge)
                 return pos,label+' · '+name
         # First occupied cell of a required choice, restricted to the duel overlay.
         if label in ('选择融合怪兽','选择融合素材'):
