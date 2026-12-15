@@ -1948,6 +1948,26 @@ class Jaden:
             if wrapped:
                 if line(frame,reader,(482,554,881,582),.90)!='要发动卡的效果吗?':return None
                 title=line(frame,reader,(483,531,690,553),.90)
+                if (not title and step=='你战斗步骤' and not ready
+                        and self.turn==self.observed_turn and self.pending_attacker in self.attacked):
+                    first=region(frame,reader,(476,533,657,552))
+                    if len(first)==1 and first[0][1]=='你宣告了战斗。' and first[0][2]>=.96:
+                        title=first[0][1]
+                if title=='你宣告了战斗。':
+                    # Only let the existing decline path close this prompt.
+                    # The deck exposes an optional Book after our own attack;
+                    # a selected card or an unbound dialog needs no fallback.
+                    if (step!='你战斗步骤' or ready or self.effect or self.chain_choice
+                            or self.panel_pick or self.turn!=self.observed_turn
+                            or self.state not in ('attack_target','battle','scan')
+                            or not self.pending_attacker or self.pending_attacker not in self.attacked
+                            or blue_ratio(frame,(482,903,542,945))<=.54):
+                        return None
+                    options=[(key,(round(x*1626),round(y*971))) for key,(x,y) in card_matches(frame)
+                             if 636<=round(y*971)<=641]
+                    if len(options)!=1 or options[0][0]!='book' or card_side(frame,*options[0][1])!='own':
+                        return None
+                    return title,ok
                 if not re.fullmatch('对手宣告了战斗。#?',title):
                     title=line(frame,reader,(482,529,881,553),.85)
                 if not title or '对手' not in title and '战斗步骤' not in title:return None
