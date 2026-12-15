@@ -34,7 +34,7 @@ class NeosPlacement(unittest.TestCase):
         self.spell=crosswalk(709,680)
         self.brave=crosswalk(813,566)
         self.j.neos_floor=(3,self.j.hand_point,ui._neos_rear(self.spell),
-                            ui._neos_floor(self.brave,813,566))
+                            ui._neos_floor(self.brave,813,566),False)
         self.words={(921,101,1067,127):'你行动步骤',(973,61,1050,103):'回合3',
                     (25,550,152,588):'新宇结合',(715,307,920,339):'选择“新宇结合”的状态。',
                     (694,615,760,638):'2000',(25,550,352,588):'元素一英雄勇猛新宇侠',
@@ -77,7 +77,7 @@ class NeosPlacement(unittest.TestCase):
             rect=(x-47,617,x+47,743)
             self.spell.paste(crosswalk(x,680).crop(rect),rect)
             self.spell.paste((247,252,110),(x-39,622,x+39,640))
-        self.j.neos_floor=(3,self.j.hand_point,ui._neos_rear(self.spell),None)
+        self.j.neos_floor=(3,self.j.hand_point,ui._neos_rear(self.spell),None,False)
         self.assertEqual(self.check()[0],ui.px(813,680))
         self.assertFalse(self.check(age=16))
         for x in (709,813,917):
@@ -122,6 +122,20 @@ class NeosPlacement(unittest.TestCase):
             white=f.copy()
             white.paste('white',(x-47,y-63,x+47,y+63))
             self.assertFalse(ui._neos_glow(white,x,y,before))
+
+    def test_night_pair_requires_both_outlines_and_all_three_interiors(self):
+        f=self.spell.copy()
+        f.paste(crosswalk(917,680).crop((870,617,964,743)),(870,617))
+        f.paste((247,252,110),(878,622,956,640))
+        before=ui._neos_rear(f)
+        self.assertTrue(ui._neos_pair_glow(f,before))
+        for x in (709,917):
+            for rect in [(x-47,640,x-22,720),(x+22,640,x+47,720),
+                         (x-47,617,x+47,639),(x-47,721,x+47,743),
+                         (x-18,645,x+18,715),(795,645,831,715)]:
+                bad=f.copy()
+                bad.paste('black',rect)
+                self.assertFalse(ui._neos_pair_glow(bad,before))
 
 
 @unittest.skipUnless(os.environ.get('JADEN_KITE_PLACEMENT_ARCHIVE'),'saved Kite crossing')
@@ -197,3 +211,64 @@ class JoeyArchive(unittest.TestCase):
             self.assertIsNone(j.pending_neos_slot)
             reader.begin_frame()
             self.assertIsNone(game.step(f,reader))
+
+
+@unittest.skipUnless(os.environ.get('JADEN_BAKURA_PLACEMENT_ARCHIVE'),'saved Bakura night mat')
+class BakuraArchive(unittest.TestCase):
+    def test_two_outer_rears_with_centre_occupied(self):
+        from duel_assist import OCRReader
+        reader=OCRReader()
+        root=Path(os.environ['JADEN_BAKURA_PLACEMENT_ARCHIVE'])
+
+        def read(stem):
+            reader.begin_frame()
+            with Image.open(root/(stem+'.png')) as src:return src.convert('RGB')
+
+        game=ui.OrbSession(None,{'deck':{'manual_profile':None}},
+                          SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+        game.stage='match'
+        j=game.turns=ui.Jaden(None,production_routes=True)
+        self.assertTrue(j.observe_deck(read('001')))
+        j.begin(5)
+        j.set_turn['cyclone']=1
+        j.position_checked=True
+        labels=['选择手牌 · instant','收起卡片']*2+['选择手牌 · fusion','发动新宇结合']
+        for n,label in enumerate(labels,41):
+            self.assertEqual(game.step(read(f'{n:03}'),reader)[1],label)
+        self.assertTrue(j.neos_floor[4])
+        before=read('045')
+        f=read('wait-5')
+        self.assertFalse(ui.placement(f,reader))
+        self.assertEqual(ui._backrow_backs(f),{813})
+        self.assertNotIn('fusion',dict(ui.card_matches(f,True)))
+        for x in (709,917):
+            occupied=before.copy()
+            occupied.paste(before.crop((784,641,842,719)),(x-29,641))
+            self.assertFalse(ui._neos_dark_pair(occupied,reader,ui._neos_rear(occupied)))
+            bad=f.copy()
+            bad.paste(f.crop((784,641,842,719)),(x-29,641))
+            self.assertFalse(j._bound_neos_slot(bad,reader))
+        for rect in [(795,645,831,715),(715,307,920,339),(25,550,152,588),
+                     (715,811,822,956),(765,615,861,639),(921,101,1067,127)]:
+            bad=f.copy()
+            bad.paste('black',rect)
+            reader.begin_frame()
+            self.assertFalse(j._bound_neos_slot(bad,reader))
+        # Two straight strokes alone can trick the generic detector in any
+        # row. They must not override this activation's bound pair.
+        for x,y in ((813,566),(813,680),(709,680)):
+            fake=f.copy()
+            for u in (709,917):
+                box=(u-47,617,u+47,743)
+                fake.paste(before.crop(box),box)
+            for at in (x-40,x+38):
+                fake.paste((255,225,80),(at,y-40,at+2,y+40))
+            reader.begin_frame()
+            self.assertEqual(ui.placement(fake,reader)[0],ui.px(x,y))
+            self.assertIsNone(game.step(fake,reader))
+        reader.begin_frame()
+        self.assertEqual(game.step(f,reader),(ui.px(709,680),'选择高亮空位'))
+        self.assertIsNone(j.pending_neos_slot)
+        self.assertIsNone(game.step(read('wait-5'),reader))
+        for n,label in enumerate(('跳过决斗对白','不追加连锁','选择融合怪兽 · brave','确认选择'),47):
+            self.assertEqual(game.step(read(f'{n:03}'),reader)[1],label)

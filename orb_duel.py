@@ -644,6 +644,34 @@ def _neos_rear(frame):
     return {x:_neos_floor(frame,x,680) for x in (709,813,917)}
 
 
+def _neos_dark_pair(frame,reader,rear):
+    # Inspect the neutral outlines BEFORE the activation hides them. A dark
+    # patch on the night mat is not itself proof of either vacancy.
+    from jaden_lane_evidence import empty_at
+    return (all((rear[x].max(axis=2)<75).mean()>.60 for x in (709,917))
+            and _backrow_backs(frame)=={813}
+            and all(empty_at(frame,x,635) for x in (704,922))
+            and bool(re.fullmatch('ATK[0-9]{3,4}',line(frame,reader,(666,595,762,619),.90)))
+            and bool(re.fullmatch('DEF[0-9]{3,4}',line(frame,reader,(765,615,861,639),.90))))
+
+
+def _neos_pair_glow(frame,rear):
+    # Both previously empty slots must now glow, with the same card back
+    # between them. The left monster's DEF number overlaps the left cap.
+    if np.abs(_neos_floor(frame,813,680)-rear[813]).mean()>3:return False
+    for x in (709,917):
+        if np.abs(_neos_floor(frame,x,680)-rear[x]).mean()>3:return False
+        tile=np.asarray(frame.crop((x-47,617,x+47,743)),dtype=np.int16)
+        r,g,b=tile.transpose(2,0,1)
+        gold=(r>203)&(g>188)&(b<r-31)
+        top=gold[:22,9:33] if x==709 else gold[:22,23:71]
+        if min((cap.mean(axis=1)>.75).sum() for cap in (top,gold[-22:,23:71]))<7:return False
+        rails=gold[23:103]
+        if (((rails[:,:25].sum(1)>=8)&(rails[:,-25:].sum(1)>=8)).mean()<.90
+                or gold[28:98,29:65].mean()>.02):return False
+    return True
+
+
 def _neos_open_row(frame,before):
     # The yellow curb crosses two interiors. Only count luminous yellow,
     # require THREE separate outlines and recheck every exposed floor patch.
@@ -1740,7 +1768,7 @@ class Jaden:
         # this particular spell activation or its confirmed Brave position.
         if not self.pending_neos_slot or not self.neos_floor:return False
         kind,sent=self.pending_neos_slot
-        turn,point,rear,front=self.neos_floor
+        turn,point,rear,front,dark_pair=self.neos_floor
         if (self.turn!=turn or self.observed_turn!=turn or self.fusion_turn!=turn
                 or self.fusion_source!='fusion' or self.target!=('fusion','fusion')
                 or self.hand_point!=point or self.state!='scan' or self.contact
@@ -1752,15 +1780,26 @@ class Jaden:
         if frame is None or frame.size!=(1626,971) or large_card(frame):return False
         backs=_backrow_backs(frame)
         open_row=False
+        shaded=kind=='spell' and dark_pair
         if kind=='spell':
             if self.fusion_type or self.materials:return False
-            open_row=not backs and _neos_open_row(frame,rear)
-            if not open_row and not _neos_glow(frame,709,680,rear[709]):return False
+            if shaded:
+                if (backs!={813} or not _neos_pair_glow(frame,rear)
+                        or not re.fullmatch('DEF[0-9]{3,4}',line(frame,reader,(765,615,861,639),.90))):return False
+            else:
+                open_row=not backs and _neos_open_row(frame,rear)
+                if not open_row and not _neos_glow(frame,709,680,rear[709]):return False
             if (line(frame,reader,(25,550,152,588),.90)!='新宇结合'
                     or line(frame,reader,(715,307,920,339),.90)!='选择“新宇结合”的状态。'):return None
             if not open_row and not re.fullmatch('[0-9]{3,4}',line(frame,reader,(694,615,760,638),.90)):return None
             hand=[key for key,(u,v) in card_matches(frame,True)
                   if abs(u-point[0])*1626<=12 and abs(v-point[1])*971<=32]
+            if shaded and not hand:
+                # The selected centre card rises above the ordinary fan ROI.
+                # Move only this re-read; keep the original matcher and x.
+                lifted=frame.crop((0,-16,1626,955))
+                hand=[key for key,(u,v) in card_matches(lifted,True)
+                      if abs(u-point[0])*1626<=6 and abs(v-point[1])*971<=6]
             if hand!=['fusion']:return None
             slot=(813,680) if open_row else (709,680)
         elif kind=='brave':
@@ -1774,7 +1813,8 @@ class Jaden:
         if (line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
                 or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'):return None
         if not open_row and (backs!={813}
-                or {pos for _,pos in field_stats(frame,reader)}!={(714,607),(912,607)}):return None
+                or {pos for _,pos in field_stats(frame,reader)}!=(
+                    {(714,607)} if shaded else {(714,607),(912,607)})):return None
         return px(*slot),'选择高亮空位'
 
     def _settle_break(self,frame,hand):
@@ -2596,9 +2636,11 @@ class Jaden:
             zone=placement(frame,reader)
             # A stray pair of vertical gold lines can win the generic scan.
             # Until a fusion monster is picked, this spell cannot land there.
+            # A bound dark pair must also veto spurious lines on the centre back.
             if (zone and self.neos_floor and self.fusion_source=='fusion'
                     and self.fusion_turn==self.observed_turn and not self.fusion_type
-                    and self.target==('fusion','fusion') and zone[0][1]!=px(813,680)[1]):
+                    and self.target==('fusion','fusion')
+                    and (zone[0][1]!=px(813,680)[1] or self.neos_floor[4])):
                 zone=False
             if zone is False:zone=self._bright_set_placement(frame,reader)
             if zone is False:zone=self._bound_neos_slot(frame,reader)
@@ -3678,7 +3720,9 @@ class Jaden:
                 self.neos_floor=self.pending_neos_slot=None
                 if (self.target==('fusion','fusion') and turn>1 and self.observed_turn==turn
                         and frame is not None and frame.size==(1626,971) and reader is not None):
-                    self.neos_floor=(turn,point,_neos_rear(frame),_neos_floor(frame,813,566))
+                    rear=_neos_rear(frame)
+                    self.neos_floor=(turn,point,rear,_neos_floor(frame,813,566),
+                                     _neos_dark_pair(frame,reader,rear))
                 self.state='hand'
                 self.action_time=time.monotonic()
                 self.tried.add(name)
