@@ -1502,20 +1502,8 @@ _CYCLONE_PAIR=((545,639),(652,639))
 
 
 def _cyclone_set_pair(frame,ready=False):
-    """Two independently identified opposing backrow options, no own card."""
-    from jaden_goal_gate import _backs
-    from jaden_lane_evidence import empty_at
+    """Two enemy set-card portraits and no own or unknown third option."""
     if legal_enemy_slots(frame)!=list(_CYCLONE_PAIR):return False
-    rear=(719,813,906)
-    hidden=_backs(frame,tuple(empty_at(frame,x,243) for x in rear))
-    if hidden is None or len(hidden)!=2:return False
-    for i in hidden:
-        x=rear[i]
-        for dx in (-31,31):
-            a=np.asarray(frame.crop((x+dx-5,241,x+dx+6,314)),dtype=np.int16)
-            r,g,b=a.transpose(2,0,1)
-            glow=(g>145)&(g>r+25)&(g>b+30)
-            if glow.any(1).mean()<.60:return False
     for y in (639,757):
         for x in (545,652,759,866,973,1080):
             if (x,y) not in _CYCLONE_PAIR:
@@ -1533,6 +1521,23 @@ def _cyclone_set_pair(frame,ready=False):
             if ((r>160)&(r>g+25)&(b<135)).sum()<170:return False
     marked=sum(_selected_enemy(frame,*s) for s in _CYCLONE_PAIR)
     return marked==int(ready)
+
+
+def _cyclone_pair_field(frame):
+    """Two visible, independently highlighted opponent backrow slots."""
+    from jaden_goal_gate import _backs
+    from jaden_lane_evidence import empty_at
+    rear=(719,813,906)
+    hidden=_backs(frame,tuple(empty_at(frame,x,243) for x in rear))
+    if hidden is None or len(hidden)!=2:return False
+    for i in hidden:
+        x=rear[i]
+        for dx in (-31,31):
+            a=np.asarray(frame.crop((x+dx-5,241,x+dx+6,314)),dtype=np.int16)
+            r,g,b=a.transpose(2,0,1)
+            glow=(g>145)&(g>r+25)&(g>b+30)
+            if glow.any(1).mean()<.60:return False
+    return True
 
 
 class _FusionRetry:
@@ -2111,6 +2116,7 @@ class Jaden:
         if (wide not in (expected,'选择卡并得其破坏。')
                 or any(line(frame,reader,box,.90)!=expected
                        for box in ((482,538,651,570),(488,538,645,568)))
+                or (not ready and not _cyclone_pair_field(frame))
                 or not _cyclone_set_pair(frame,ready)):return None
         return expected
 
@@ -2121,8 +2127,9 @@ class Jaden:
         slots=legal_enemy_slots(frame)
         enabled=bool(blue_ratio(frame,(681,876,944,926))>.61)
         circle=self.disruption_context=='circle'
-        # The proof-bound fallback may not drift to an ordinary target or
-        # forced-own recovery if the board changes after our selection.
+        # The camera can zoom in on the selected card. Never reuse fixed mat
+        # coordinates then. The same menu and the actual picked red portrait
+        # remain mandatory; never drift to the generic forced-own recovery.
         if self.cyclone_pair and (not self._cyclone_cast_current()
                 or line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
                 or _picker_ready(frame) is not enabled

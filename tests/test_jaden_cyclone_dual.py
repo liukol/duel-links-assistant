@@ -25,6 +25,7 @@ class CycloneProof(unittest.TestCase):
                (482,538,651,570):'选择卡并将其破坏。',(488,538,645,568):'选择卡并将其破坏。'}
         self.enterContext(patch.object(ui,'line',side_effect=lambda f,r,b,*_:words.get(b,'')))
         self.enterContext(patch.object(ui,'_cyclone_set_pair',return_value=True))
+        self.enterContext(patch.object(ui,'_cyclone_pair_field',return_value=True))
         self.enterContext(patch('orb_duel.time.monotonic',return_value=105))
         ask=lambda ready=False:j._cyclone_warm_heading(frame,None,ready)
         self.assertEqual(ask(),words[488,538,645,568])
@@ -123,11 +124,21 @@ class ArchivedDualCyclone(unittest.TestCase):
         self.assertIsNone(self.step(selected(652),12))
         z=selected(545)
         self.assertIs(ui._picker_ready(z),True)
-        for box in ((526,617,564,657),(784,245,842,319),(921,101,1067,127)):
+        for box in ((526,617,564,657),(612,597,683,689),(921,101,1067,127)):
             bad=z.copy()
             bad.paste('white',box)
             self.assertIsNone(self.step(bad,12))
         self.assertIsNone(self.step(z,30))
+        # A selection moves the camera and may remove unselected field
+        # glows. The menu's two red backs and chosen slot are unchanged.
+        board=(478,213,1149,532)
+        zoom=(self.root.parent.parent/'jaden-batch-20-20261214-1630'/
+              '194655-de24672'/'02-120.png')
+        if zoom.is_file():
+            with Image.open(zoom) as source:z.paste(source.crop(board),board)
+        else:
+            z.paste('black',board)
+        self.assertFalse(ui._cyclone_pair_field(z))
         self.assertEqual(self.step(z,12),(ui.px(811,901),'确认干扰目标'))
         self.assertIsNone(self.bot.cyclone_target)
         self.assertIsNone(self.step(z,13))
