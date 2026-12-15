@@ -71,8 +71,9 @@ def choose(scene,offered,standard):
         return _grade(b.life,hits,b.known_guard_count)
     normal=grade(b.allies)
     if normal[0]:return None
-    # Prefer the ordinary plan if it can already beat the projection.
-    # Estimate its high side: do not deduct a speculative grave cost.
+    # Keep a separate high side: missing a hand portrait is not proof that
+    # Contact must use the grave. A challenger must beat even that ceiling.
+    ceiling=normal
     if 'brave' in standard:
         heroes=b.hero_count
         if heroes is None:
@@ -80,13 +81,22 @@ def choose(scene,offered,standard):
                     or not 0<=scene.grave_ceiling<=30
                     or any(a.card=='brave' for a in b.allies)):return None
             heroes=scene.grave_ceiling
-        bonus=200 if spell=='fusion' else 0
-        allies=tuple(replace(a,atk=a.atk+bonus) if a.card=='brave' else a for a in b.allies)
-        normal=max(normal,grade(allies+(Fighter('brave',2500+100*heroes+bonus),)))
+        def brave_grade(delta):
+            allies=tuple(replace(a,atk=a.atk+delta) if a.card=='brave' else a for a in b.allies)
+            return grade(allies+(Fighter('brave',2500+100*heroes+delta),))
+        ceiling=brave_grade(200 if spell=='fusion' else 0)
+        # With a measured boost and no visible hand/field Neos, estimate
+        # returning that one HERO from the GY, on *every* Brave. Do not
+        # bill a second contributor: Gardna may be the legal partner.
+        grave_neos=(spell=='instant' and scene.grave_ceiling is None and heroes>0
+                    and any(a.card=='brave' for a in b.allies) and 'neos' not in b.hand
+                    and not any(a.card in ('neos','facedown') for a in b.allies))
+        normal=max(normal,brave_grade(-100) if grave_neos else ceiling)
     if 'knight' in standard:
         normal=max(normal,grade(b.allies+(Fighter('knight',2500),)))
     if 'earth' in standard:
         normal=max(normal,grade(b.allies+(Fighter('earth',2500),)))
+    ceiling=max(normal,ceiling)
     if normal[0] and scene.grave_ceiling is None:return None
     comparisons=[]
     best=None
@@ -108,7 +118,7 @@ def choose(scene,offered,standard):
             outcome=_grade(b.life,score.hits,b.known_guard_count)
             if scene.grave_ceiling is not None:
                 comparisons.append((key,score.atk,score.raw_damage))
-            if normal[0] or outcome<=normal:continue
+            if normal[0] or outcome<=ceiling:continue
             # Minimize investment on equal outcomes. Never use coin odds,
             # wiping a set, or prospective attacks after a Glow trigger here.
             spent=sum(m.zone=='hand' for m in score.materials)

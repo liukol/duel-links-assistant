@@ -24,6 +24,42 @@ def scene(own=0, enemy=0, turn=4, source='instant', **changes):
 
 
 class Strategy(unittest.TestCase):
+    def test_contact_reprices_both_braves_before_vetoing_a_magma_finish(self):
+        # Counterfactual: Contact must return Neos from the GY. Even using
+        # Gardna (no second loss), two 3100s only deal 3400 over the 2800.
+        before = scene(life=3500, allies=(Fighter('brave', 3200),),
+                       enemies=(Foe(2800, True),), hand=('instant',), hero_count=7,
+                       grave=('neos', 'mole', 'scarab', 'hummingbird', 'panther',
+                              'dolphin', 'moss', 'gardna'), clear_backrow=True)
+        ordinary = ('brave', 'knight', 'earth')
+        for grave in (before.board.grave, ()):  # the normal live scene has no GY inventory
+            current = replace(before, board=replace(before.board, grave=grave))
+            pick = goal.choose(current, ('magma',), ordinary)
+            self.assertIsNotNone(pick)
+            self.assertEqual((pick.target, pick.normal, pick.attack, pick.damage, pick.floor),
+                             ('magma', 3400, 4200, 4300, 4300))
+            self.assertEqual(pick.preferred, (('neos', 'grave'), ('scarab', 'grave'),
+                                              ('mole', 'grave')))
+            self.assertEqual(current.board.allies, (Fighter('brave', 3200),))
+        # A real hand copy can pay alongside Gardna at no ATK loss. If
+        # even the charged estimate finishes, keep the cheaper line too.
+        for changes in (dict(hand=('instant', 'neos')), dict(life=3400)):
+            current = replace(before, board=replace(before.board, **changes))
+            self.assertIsNone(goal.choose(current, ('magma',), ordinary))
+
+    def test_unseen_contact_material_never_promotes_a_weaker_or_blocked_line(self):
+        # The hand reader can miss Neos. A larger raw number alone cannot
+        # displace the original line if a known guard stops the finish.
+        before = scene(own=2, life=3500, allies=(Fighter('brave', 3200),),
+                       enemies=(Foe(2800, True),), hand=('instant',), hero_count=7)
+        self.assertEqual(goal.choose(before, ('flare',), ()).damage, 3500)
+        self.assertIsNone(goal.choose(before, ('flare',), ('brave',)))
+        guarded = scene(life=3200, allies=before.board.allies, hand=('instant',),
+                        hero_count=7, known_guard_count=1)
+        pick = goal.choose(guarded, ('magma',), ())
+        self.assertEqual((pick.damage, pick.floor, pick.guard_risk), (6700, 2900, True))
+        self.assertIsNone(goal.choose(guarded, ('magma',), ('brave',)))
+
     def test_real_mirror_shape_with_one_known_interruption(self):
         before = scene(allies=(Fighter('brave', 3300), Fighter('alias', 1900)),
                        enemies=(Foe(3300, False), Foe(1900, True), Foe(1900, True), Foe(3300, False)),
@@ -150,6 +186,22 @@ class Transaction(unittest.TestCase):
         self.assertEqual(self.modal()[0], ui.px(811, 901))
         self.pages.prior = self.pages.selected.key
         self.pages.selected = None
+
+    def test_magma_finish_outranks_visible_brave_only_on_verified_menu(self):
+        self.prepare()
+        self.c.scene = scene(life=3500, allies=(Fighter('brave', 3200),),
+                             enemies=(Foe(2800, True),), hand=('instant',), hero_count=7)
+        self.bot.routes.activate(4, 'instant')
+        self.stub(ui, '_level_seven_slot', return_value=True)
+        self.stub(ui, 'card_side', return_value='own')
+        cards = [('brave', ui.px(652, 638))]
+        self.same.return_value = False
+        self.assertEqual(self.offer(['brave'], cards), ['brave'])
+        self.assertFalse(self.c.busy)
+        self.same.return_value = True
+        self.assertEqual(self.offer(['brave'], cards), ['magma', 'brave'])
+        self.assertEqual(self.c.open(self.bot), (ui.px(866, 757), '选择融合怪兽 · magma'))
+        self.assertEqual(self.bot.materials, [])  # still await physical slot proof
 
     def test_all_five_complete_after_real_confirmation_contract(self):
         for target, recipe in RECIPES.items():
