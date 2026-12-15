@@ -640,6 +640,25 @@ def _neos_floor(frame,x,y):
     return np.asarray(frame.crop((x-18,y-35,x+18,y+35)),dtype=np.int16)
 
 
+def _neos_rear(frame):
+    return {x:_neos_floor(frame,x,680) for x in (709,813,917)}
+
+
+def _neos_open_row(frame,before):
+    # The yellow curb crosses two interiors. Only count luminous yellow,
+    # require THREE separate outlines and recheck every exposed floor patch.
+    row=np.asarray(frame.crop((640,617,986,743)),dtype=np.int16)
+    r,g,b=row.transpose(2,0,1)
+    lit=(r>231)&(g>226)&(b<r-31)
+    for x,now in _neos_rear(frame).items():
+        if not _sloped_slot(lit,x-640,63):return False
+        gray=now.mean(axis=2)
+        if (np.abs(now-before[x]).mean()>3 or gray.std()<10
+                or (now.max(axis=2)<65).mean()>.04
+                or (np.abs(np.diff(gray,axis=1))>25).mean()>.04):return False
+    return True
+
+
 def _neos_glow(frame,x,y,before):
     """Require the same exposed floor, both side rails and both ends."""
     tile=np.asarray(frame.crop((x-47,y-63,x+47,y+63)),dtype=np.int16)
@@ -1720,15 +1739,19 @@ class Jaden:
             self.pending_neos_slot=None
             return False
         if frame is None or frame.size!=(1626,971) or large_card(frame):return False
+        backs=_backrow_backs(frame)
+        open_row=False
         if kind=='spell':
-            if self.fusion_type or self.materials or not _neos_glow(frame,709,680,rear):return False
+            if self.fusion_type or self.materials:return False
+            open_row=not backs and _neos_open_row(frame,rear)
+            if not open_row and not _neos_glow(frame,709,680,rear[709]):return False
             if (line(frame,reader,(25,550,152,588),.90)!='新宇结合'
-                    or line(frame,reader,(715,307,920,339),.90)!='选择“新宇结合”的状态。'
-                    or not re.fullmatch('[0-9]{3,4}',line(frame,reader,(694,615,760,638),.90))):return None
+                    or line(frame,reader,(715,307,920,339),.90)!='选择“新宇结合”的状态。'):return None
+            if not open_row and not re.fullmatch('[0-9]{3,4}',line(frame,reader,(694,615,760,638),.90)):return None
             hand=[key for key,(u,v) in card_matches(frame,True)
                   if abs(u-point[0])*1626<=12 and abs(v-point[1])*971<=32]
             if hand!=['fusion']:return None
-            slot=(709,680)
+            slot=(813,680) if open_row else (709,680)
         elif kind=='brave':
             if (self.fusion_type!='brave' or self.materials!=['neos','gardna']
                     or not _neos_glow(frame,813,566,front)):return False
@@ -1738,8 +1761,8 @@ class Jaden:
             slot=(813,566)
         else:return False
         if (line(frame,reader,(921,101,1067,127),.90)!='你行动步骤'
-                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'
-                or _backrow_backs(frame)!={813}
+                or line(frame,reader,(973,61,1050,103),.90)!=f'回合{turn}'):return None
+        if not open_row and (backs!={813}
                 or {pos for _,pos in field_stats(frame,reader)}!={(714,607),(912,607)}):return None
         return px(*slot),'选择高亮空位'
 
@@ -2442,6 +2465,12 @@ class Jaden:
                     return px(813,631),'确认攻击表示'
                 return px(705,484),'选择攻击表示'
             zone=placement(frame,reader)
+            # A stray pair of vertical gold lines can win the generic scan.
+            # Until a fusion monster is picked, this spell cannot land there.
+            if (zone and self.neos_floor and self.fusion_source=='fusion'
+                    and self.fusion_turn==self.observed_turn and not self.fusion_type
+                    and self.target==('fusion','fusion') and zone[0][1]!=px(813,680)[1]):
+                zone=False
             if zone is False:zone=self._bright_set_placement(frame,reader)
             if zone is False:zone=self._bound_neos_slot(frame,reader)
             if zone:
@@ -3490,7 +3519,7 @@ class Jaden:
                 self.neos_floor=self.pending_neos_slot=None
                 if (self.target==('fusion','fusion') and turn>1 and self.observed_turn==turn
                         and frame is not None and frame.size==(1626,971) and reader is not None):
-                    self.neos_floor=(turn,point,_neos_floor(frame,709,680),_neos_floor(frame,813,566))
+                    self.neos_floor=(turn,point,_neos_rear(frame),_neos_floor(frame,813,566))
                 self.state='hand'
                 self.action_time=time.monotonic()
                 self.tried.add(name)

@@ -1,4 +1,4 @@
-"""Only recover the two witnessed Neos placements, never generic light patches."""
+"""Only recover witnessed Neos placements, never generic light patches."""
 import os
 from pathlib import Path
 from types import SimpleNamespace
@@ -33,7 +33,7 @@ class NeosPlacement(unittest.TestCase):
         self.j.fusion_turn=3
         self.spell=crosswalk(709,680)
         self.brave=crosswalk(813,566)
-        self.j.neos_floor=(3,self.j.hand_point,ui._neos_floor(self.spell,709,680),
+        self.j.neos_floor=(3,self.j.hand_point,ui._neos_rear(self.spell),
                             ui._neos_floor(self.brave,813,566))
         self.words={(921,101,1067,127):'你行动步骤',(973,61,1050,103):'回合3',
                     (25,550,152,588):'新宇结合',(715,307,920,339):'选择“新宇结合”的状态。',
@@ -67,6 +67,30 @@ class NeosPlacement(unittest.TestCase):
         self.hand.return_value=[('trap',self.j.hand_point)]
         self.assertFalse(self.check())
         self.hand.return_value=[('fusion',ui.px(880,905))]
+        self.assertFalse(self.check())
+
+    def test_open_row_requires_every_outline_floor_and_bound_spell(self):
+        self.backs.return_value=set()
+        self.allies.return_value=[]
+        self.words.pop((694,615,760,638))
+        for x in (709,813,917):
+            rect=(x-47,617,x+47,743)
+            self.spell.paste(crosswalk(x,680).crop(rect),rect)
+            self.spell.paste((247,252,110),(x-39,622,x+39,640))
+        self.j.neos_floor=(3,self.j.hand_point,ui._neos_rear(self.spell),None)
+        self.assertEqual(self.check()[0],ui.px(813,680))
+        self.assertFalse(self.check(age=16))
+        for x in (709,813,917):
+            for rect in [(x-47,640,x-22,720),(x+22,640,x+47,720),
+                         (x-47,617,x+47,639),(x-47,721,x+47,743),
+                         (x-18,645,x+18,715)]:
+                changed=self.spell.copy()
+                changed.paste('black',rect)
+                with patch.object(self,'spell',changed):self.assertFalse(self.check())
+            with patch.object(ui,'_backrow_backs',return_value={x}):self.assertFalse(self.check())
+        for rect in [(715,307,920,339),(25,550,152,588),(921,101,1067,127),(973,61,1050,103)]:
+            with patch.dict(self.words,{rect:''}):self.assertFalse(self.check())
+        self.hand.return_value=[('book',self.j.hand_point)]
         self.assertFalse(self.check())
 
     def test_brave_only_after_the_bound_two_materials(self):
@@ -140,3 +164,36 @@ class KiteArchive(unittest.TestCase):
         self.assertIsNone(game.step(read('wait-3'),reader))
         self.assertIsNone(j.neos_floor)
         self.assertEqual(game.step(read('056'),reader)[1],'跳过决斗对白')
+
+
+@unittest.skipUnless(os.environ.get('JADEN_JOEY_PLACEMENT_ARCHIVE'),'saved Joey crossing')
+class JoeyArchive(unittest.TestCase):
+    def test_neos_three_open_slots_after_actual_activation(self):
+        from duel_assist import OCRReader
+        reader=OCRReader()
+        root=Path(os.environ['JADEN_JOEY_PLACEMENT_ARCHIVE'])
+
+        def read(stem):
+            reader.begin_frame()
+            with Image.open(root/(stem+'.png')) as src:return src.convert('RGB')
+
+        for lines in (False,True):
+            game=ui.OrbSession(None,{'deck':{'manual_profile':None}},
+                              SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+            game.stage='match'
+            j=game.turns=ui.Jaden(None,production_routes=True)
+            self.assertTrue(j.observe_deck(read('001')))
+            j.begin(2)
+            self.assertEqual(game.step(read('006'),reader)[1],'选择手牌 · fusion')
+            self.assertEqual(game.step(read('007'),reader)[1],'发动新宇结合')
+            self.assertEqual(j.pending_neos_slot[0],'spell')
+            self.assertFalse(j._bound_neos_slot(read('wait-2'),reader))  # skill cut-in
+            f=read('wait-3')
+            if lines:
+                for x in (773,851):f.paste((255,225,80),(x,526,x+2,606))
+                self.assertEqual(ui.placement(f,reader)[0],ui.px(813,566))
+            else:self.assertFalse(ui.placement(f,reader))
+            self.assertEqual(game.step(f,reader),(ui.px(813,680),'选择高亮空位'))
+            self.assertIsNone(j.pending_neos_slot)
+            reader.begin_frame()
+            self.assertIsNone(game.step(f,reader))
