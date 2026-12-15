@@ -120,7 +120,7 @@ def vacant_tiles(frame, top):
     return {x: _slot_tile(frame, x, top) for x in xs if empty_at(frame, x, top, placement=True)}
 
 
-def lit_vacancy(frame, x, top, before):
+def lit_vacancy(frame, x, top, before, *, rear_spill=False):
     """Look for added yellow light at the four original edges, not mat hue."""
     if top not in (521, 635) or (x, top) not in _LAYOUT or frame.size != (1626, 971):
         return False
@@ -129,8 +129,18 @@ def lit_vacancy(frame, x, top, before):
         return False
     delta = now-before
     core = now[21:-21, 33:63]
-    if np.abs(delta[21:-21, 33:63]).mean() > 3 or core.mean(2).std() < 10:
+    if core.mean(2).std() < 10:
         return False
+    if np.abs(delta[21:-21, 33:63]).mean() > 3:
+        # Only the independently bound pair under Miracle Fusion can use
+        # this check. Yellow spill changes green/blue on these tiles; the
+        # red-channel floor texture remains in its original position.
+        r0 = before[21:-21, 33:63, 0]
+        r1 = core[:, :, 0]
+        if (not rear_spill or top != 635 or x not in (704, 813)
+                or np.abs(r0-r1).mean() > 4.2 or min(r0.std(), r1.std()) < 15
+                or np.corrcoef(r0.ravel(), r1.ravel())[0, 1] < .98):
+            return False
     dr, dg, db = delta.transpose(2, 0, 1)
     gain = np.maximum(dr, dg)
     glow = (gain > 15) & (gain-db > 9) & (np.minimum(dr, dg) >= -3)

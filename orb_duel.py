@@ -644,6 +644,7 @@ def _raised_portrait(frame,name,point):
     # Same card, same column and a genuine rise after its command.
     matches=[key for key,(u,v) in card_matches(frame,True)
              if abs(u-point[0])*1626<=10 and 8<=(point[1]-v)*971<=26]
+    if name=='poly':return (not matches or matches==[name]) and _raised_poly(frame,point)
     if matches:return matches==[name]
     if name=='instant' and frame.size==(1626,971):
         # A raised Miracle Contact can cross the ordinary hand ROI's top
@@ -672,6 +673,31 @@ def _raised_portrait(frame,name,point):
     scores=cv2.matchTemplate(view,art[12:-12,4:39],cv2.TM_CCOEFF_NORMED)
     _,score,_,(u,v)=cv2.minMaxLoc(scores)
     return score>=.75 and abs(u-23)<=10 and 8<=28-v<=26
+
+
+def _raised_poly(frame,point):
+    # The normal fan finds the visible left strip 25 pixels off centre.
+    # Keep the original artwork and bound column; the lifted print is larger.
+    import cv2
+    from jaden_features import FEATURES
+    x,y=round(point[0]*1626),round(point[1]*971)
+    left,top=x-45,y-85
+    view=cv2.GaussianBlur(np.asarray(frame.crop((left,top,x+45,y+48))),(7,7),2)
+    seen=[]
+    for size in (93,98):
+        art=cv2.resize(np.asarray(FEATURES['poly'],np.uint8),(size,size),interpolation=cv2.INTER_CUBIC)
+        edge=size//6
+        sample=art[edge:-edge,edge:-edge]
+        scores=cv2.matchTemplate(view,sample,cv2.TM_CCOEFF_NORMED)
+        _,score,_,(u,v)=cv2.minMaxLoc(scores)
+        u+=left+sample.shape[1]//2
+        v+=top+sample.shape[0]//2
+        if (score<.91 or abs(u-x)>5 or not 11<=y-v<=20
+                or not _spell_header_surface(frame,'poly',u,v) or not hand_card_surface(frame,u,v)):
+            return False
+        seen.append((u,v))
+    (x0,y0),(x1,y1)=seen
+    return max(abs(x0-x1),abs(y0-y1))<=2
 
 
 def _neos_rear(frame):
@@ -1775,7 +1801,7 @@ class Jaden:
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
-        self.open_zones=self.landing=self.neos_front=None
+        self.open_zones=self.landing=self.neos_front=self.poly_back=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.interrupt_aliases=()
@@ -1826,7 +1852,7 @@ class Jaden:
         self.traps_this_turn=0
         self.pending_trap_hand_count=None
         self.pending_set_slot=None
-        self.open_zones=self.landing=self.neos_front=None
+        self.open_zones=self.landing=self.neos_front=self.poly_back=None
         self.neos_floor=self.pending_neos_slot=None
         self.selected_trap=None
         self.attacked.clear()
@@ -1887,8 +1913,9 @@ class Jaden:
         return False
 
     def _remember_zones(self,frame,reader):
-        self.open_zones=self.landing=self.neos_front=None
+        self.open_zones=self.landing=self.neos_front=self.poly_back=None
         if (self.target not in (('set','gardna'),('set','book'),('fusion','instant'),('fusion','fusion'),
+                                ('fusion','poly'),
                                 ('summon','alias'),('summon','mole'),('summon','gardna'))
                 or self.observed_turn!=self.turn or reader is None
                 or getattr(frame,'size',None)!=(1626,971)):return
@@ -1896,6 +1923,9 @@ class Jaden:
         monster=self.target[1] in ('alias','mole','gardna')
         front=vacant_tiles(frame,521) if monster or self.target==('fusion','fusion') else {}
         rear={} if monster else vacant_tiles(frame,635)
+        if self.target==('fusion','poly'):
+            if rear.keys()!={704,813} or _backrow_backs(frame)!={917}:return
+            self.poly_back=_neos_floor(frame,917,680)
         if front or rear:
             self.open_zones=(self.turn,self.target,self.hand_point,front,rear)
 
@@ -1904,7 +1934,7 @@ class Jaden:
         if (not 0<=time.monotonic()-self.action_time<=8 or self.observed_turn!=self.turn
                 or (self.neos_floor and self.neos_floor[4])):return  # dedicated dark pair proof
         action,name=self.target
-        labels={'fusion':('新宇结合',),'instant':('奇迹接触',),'book':('月之书',)}
+        labels={'fusion':('新宇结合',),'instant':('奇迹接触',),'book':('月之书',),'poly':('奇迹结合',)}
         label=line(frame,reader,(25,550,352,588),.90)
         button=(844,733,928,778) if action=='set' else (683,732,813,778)
         expected={'set':'放置','summon':'通常召唤','fusion':'发动效果'}[action]
@@ -1929,13 +1959,23 @@ class Jaden:
         top=521 if monster else 635
         tiles=front if monster else rear
         from jaden_lane_evidence import lit_vacancy
-        xs=(912,813,714) if monster else (813,704,922)
-        slot=next((x for x in xs if x in tiles and lit_vacancy(frame,x,top,tiles[x])),None)
+        if name=='poly':
+            # Confirm the same third slot remains covered. Both other
+            # slots must now glow, but choose the clearer left vacancy.
+            if (self.poly_back is None or rear.keys()!={704,813} or _backrow_backs(frame)!={917}
+                    or np.abs(_neos_floor(frame,917,680)-self.poly_back).mean()>2
+                    or not all(lit_vacancy(frame,x,635,old,rear_spill=True) for x,old in rear.items())):
+                return False
+            slot=704
+        else:
+            xs=(912,813,714) if monster else (813,704,922)
+            slot=next((x for x in xs if x in tiles and lit_vacancy(frame,x,top,tiles[x])),None)
         if slot is None:return False
         if name=='brave' and (self.fusion_type!='brave' or self.materials!=['neos','mole']):return False
         if target[0]=='fusion':
             if (self.fusion_source!=target[1] or self.contact!=(target[1]=='instant')
                     or (target[1]=='fusion' and self.fusion_turn!=turn)
+                    or (name=='poly' and self.fusion_turn==turn)
                     or (name!='brave' and (self.fusion_type or self.materials))):return False
         elif monster and not self.summoned:return False
         elif name=='book' and not self.pending_set_slot:return False
@@ -2917,8 +2957,9 @@ class Jaden:
             # The command-bound re-read uses the narrower, exact title.
             if zone and self.landing:
                 wide=line(frame,reader,(625,300,1000,339),.55)
-                expected=680 if self.landing[0] in ('book','instant','fusion') else 566
-                if (zone[0][1]!=px(813,expected)[1] or wide.startswith('#')
+                expected=680 if self.landing[0] in ('book','instant','fusion','poly') else 566
+                # The bound Poly pair must also recheck its occupied right.
+                if (self.landing[0]=='poly' or zone[0][1]!=px(813,expected)[1] or wide.startswith('#')
                         or (self.landing[0]=='brave' and wide!=f'选择“{self.landing[1]}”的状态。')):
                     zone=False
             # A stray pair of vertical gold lines can win the generic scan.
@@ -2935,7 +2976,7 @@ class Jaden:
             if zone:
                 if self.landing and self.landing[0]=='fusion' and zone[0][1]==px(813,680)[1]:
                     self.neos_front=self.open_zones
-                self.open_zones=self.landing=None
+                self.open_zones=self.landing=self.poly_back=None
                 if self.pending_neos_slot and self.pending_neos_slot[0]=='brave':self.neos_floor=None
                 self.pending_set_slot=self.pending_neos_slot=None
             if zone and self.pending_trap_hand_count is not None and zone[0][1]==px(813,680)[1]:

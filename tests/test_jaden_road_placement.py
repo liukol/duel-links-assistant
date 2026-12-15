@@ -186,3 +186,92 @@ class CrossingArchive(unittest.TestCase):
             self.reader.begin_frame()
             self.assertIsNone(self.game.step(frame,self.reader))
         self.land(13,709,680)
+
+
+@unittest.skipUnless(os.environ.get('JADEN_POLY_PLACEMENT_ARCHIVE'),'saved 150831 Yusei crossing')
+class PolyPairArchive(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from duel_assist import OCRReader
+        cls.reader=OCRReader()
+        cls.root=Path(os.environ['JADEN_POLY_PLACEMENT_ARCHIVE'])
+
+    def read(self,n):
+        self.reader.begin_frame()
+        stem=f'{n:03d}' if isinstance(n,int) else n
+        with Image.open(self.root/(stem+'.png')) as im:return im.convert('RGB')
+
+    def pick(self):
+        g=ui.OrbSession(None,{'deck':{'manual_profile':None}},
+                        SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+        g.stage='match'
+        j=g.turns=ui.Jaden(None,production_routes=True)
+        self.assertTrue(j.observe_deck(self.read(1)))
+        j.begin(4)
+        j.position_checked=True
+        self.assertEqual(g.step(self.read(57),self.reader),(ui.px(771,899),'选择手牌 · poly'))
+        self.assertEqual(set(j.open_zones[4]),{704,813})
+        self.assertIsNone(j.landing)
+        return g,j
+
+    def armed(self):
+        g,j=self.pick()
+        self.assertEqual(g.step(self.read(58),self.reader)[1],'发动奇迹结合')
+        self.assertEqual(j.landing[:2],('poly','奇迹结合'))
+        return g,j
+
+    def test_same_poly_and_two_open_rears_choose_left_then_continue(self):
+        for stem in ('wait-2','wait-2-after-058'):
+            g,j=self.armed()
+            f=self.read(stem)
+            self.assertFalse(ui.placement(f,self.reader))
+            self.assertFalse(lane.lit_vacancy(f,704,635,j.open_zones[4][704]))
+            self.assertIn(('fusion',ui.px(769,905)),ui.card_matches(f,True))
+            self.assertEqual(g.step(f,self.reader),(ui.px(709,680),'选择高亮空位'))
+            self.assertIsNone(j.poly_back)
+            self.assertIsNone(g.step(self.read('wait-2-after-058'),self.reader))
+            if stem=='wait-2':
+                for n,cmd in enumerate(('跳过决斗对白','跳过卡片展示','不追加连锁',
+                                        '选择融合怪兽 · brave','确认选择'),59):
+                    self.assertEqual(g.step(self.read(n),self.reader)[1],cmd)
+
+    def test_wrong_slot_card_and_command_never_arm_or_land(self):
+        g,j=self.armed()
+        f=self.read('wait-2')
+        before=self.read(57)
+        cases=[]
+        for rect in ((650,622,752,745),(758,622,864,745),(881,640,957,722)):
+            bad=f.copy()
+            if rect[0]==881:
+                bad.paste((68,76,86),rect)  # previously occupied right rear is missing
+            else:bad.paste(before.crop(rect),rect)  # only one fresh legal border remains
+            cases.append(bad)
+        covered=f.copy()
+        covered.paste(f.crop((887,636,958,735)),(671,636))
+        cases.append(covered)
+        other_spell=f.copy()
+        other_spell.paste(f.crop((641,827,726,971)),(725,802))
+        cases.append(other_spell)
+        still_in_hand=f.copy()
+        rect=(631,802,923,971)
+        still_in_hand.paste(before.crop(rect),rect)
+        cases.append(still_in_hand)
+        picked=j.landing
+        for bad in cases:
+            self.reader.begin_frame()
+            with patch.object(j,'landing',(*picked[:2],ui.time.monotonic())), \
+                 patch.object(ui,'placement',return_value=(ui.px(917,680),'选择高亮空位')):
+                self.assertIsNone(g.step(bad,self.reader))
+        self.reader.begin_frame()
+        with patch.object(j,'fusion_source','instant'), \
+             patch.object(j,'landing',(*picked[:2],ui.time.monotonic())):
+            self.assertIsNone(g.step(f,self.reader))
+        # Same hand card and placement prompt after Set are not an activation.
+        g,j=self.pick()
+        menu=self.read(58)
+        read=ui.line
+        with patch.object(ui,'line',side_effect=lambda f,r,rect,minimum=.82:
+                          '放置' if rect==(683,732,813,778) else read(f,r,rect,minimum)):
+            g.step(menu,self.reader)
+        self.assertIsNone(j.landing)
+        self.assertIsNone(g.step(self.read('wait-2'),self.reader))
