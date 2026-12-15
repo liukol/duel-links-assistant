@@ -12,6 +12,7 @@ import numpy as np
 import orb_duel as ui
 import jaden_route_vision as v
 import jaden_secondary_courtyard as courtyard
+import jaden_secondary_red_eyes as blade
 from jaden_extra import LEGAL
 from jaden_fusion_goals import Board, Fighter, Foe, _battle, _after_guards
 from jaden_secondary_fusion_scores import RECIPES, Facts, score_secondary
@@ -34,6 +35,7 @@ class Scene:
     # Vacant positions must still be visible from the EX picker. All other
     # enemy rear slots were verified backs, not inferred from missing OCR.
     vacant: tuple=()
+    red_eyes: blade.Census | None=None
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,16 @@ def choose(scene,offered,standard):
     """
     b=scene.board
     spell=scene.source
+    armor=scene.red_eyes
+    if armor:
+        if (spell!='instant' or 'magma' not in offered
+                or armor.battle_atk_floor<=armor.wall_attack):return None
+        # An authenticated menu proves an eligible recipe, not the source
+        # of each material. The transaction must independently bind them.
+        # This is a wall-breaking line only: the set DEF, responses, and
+        # even the survival of our other attacker are not assumed.
+        materials=tuple((name,None) for name in RECIPES['magma'])
+        return Goal('magma',materials,armor.battle_atk_floor,0,0,0,True)
     if (not b.life or b.life<=0 or scene.turn<=1 or spell not in ('instant','fusion')
             or spell not in b.hand or not b.special_allowed or not b.free_zone
             or b.other_cards!=scene.own_st+scene.enemy_st
@@ -171,10 +183,27 @@ def observe(frame,reader,turn,source,hand):
             or not ui.phase_visible(frame) or not board_exposed(frame,.50)):
         return None
     life=ui.opponent_lp(frame,reader)
+    if not life:return None
+    ours=tuple(ui.field_stats(frame,reader))
+    armor=blade.observe(frame,reader,turn,life,ours,_set) if source=='instant' else None
+    if armor:
+        def show(lane):
+            identity=(lane.card or '身份未知') if lane.state not in ('空','未知') else ''
+            stats=(f'ATK{lane.attack}/DEF{lane.defense}' if lane.attack is not None and lane.defense is not None
+                   else f'ATK{lane.attack}' if lane.attack is not None
+                   else 'DEF未知' if lane.state=='里侧守备' else '')
+            return ':'.join(s for s in (lane.location,lane.state,identity,stats) if s)
+        logging.info('fusion-secondary: read-field turn=%s [黑刃特例] 前场=%s 后场=%s '
+                     '现有场卡下界=%s；选卡窗会遮挡己方盖后/鼹鼠，不把它们计入保留值',
+                     turn,tuple(map(show,armor.front)),tuple(map(show,armor.rear)),armor.opening_cards)
+        board=Board(life,(Fighter('brave',3200,False),Fighter('mole',900,False)),
+                    (Foe(armor.wall_attack),Foe(None,None,True)),tuple(hand),
+                    other_cards=4,clear_backrow=False)
+        return Scene(turn,source,board,1,3,((armor.wall_attack,(714,425)),),
+                     possible_guard=True,red_eyes=armor)
     empty=empty_lanes(frame)
     counts=spell_counts(frame,empty)
-    if not life or counts is None:return None
-    ours=tuple(ui.field_stats(frame,reader))
+    if counts is None:return None
     theirs=tuple(ui.field_stats(frame,reader,True))
     if ui._visible_twin(frame,reader):return None
     if (source=='instant' and tuple(hand)==('instant',) and counts==(1,1)
@@ -228,6 +257,8 @@ def observe(frame,reader,turn,source,hand):
 
 
 def same_enemy(frame,reader,scene):
+    if scene.red_eyes:
+        return blade.same_picker(frame,reader,scene.turn,scene.board.life,scene.red_eyes)
     return (v.turn_ok(frame,reader,scene.turn) and ui.opponent_lp(frame,reader)==scene.board.life
             and tuple(ui.field_stats(frame,reader,True))==scene.enemy_positions
             and (not scene.vacant or (empty_lanes(frame)==scene.vacant

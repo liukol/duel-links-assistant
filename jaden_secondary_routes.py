@@ -121,7 +121,7 @@ class Controller:
                         or ui.card_side(frame,round(pos[0]*1626),round(pos[1]*971))!='own'):continue
                 safe.append((name,pos,ui._fusion_art(frame,round(pos[0]*1626),round(pos[1]*971))))
         base=tuple(k for k,_,_ in safe)
-        if base and base[0]=='earth':return order  # keep the established bounce line
+        if base and base[0]=='earth' and not self.scene.red_eyes:return order
         route=goal.choose(self.scene,[s.key for s in slots],base)
         if not route:return order
         matches=[s for s in slots if s.key==route.target]
@@ -129,10 +129,15 @@ class Controller:
         self.rescue=safe
         self.intent=route
         self.pending=self._pick(matches[0],frame)
-        logging.info('fusion-secondary: offer turn=%s %s→%s 本体ATK估算%s 未受干扰伤害上界比较%s→%s '
-                     '仅条件路线，未计主动效果；素材页、实际打点与攻击权另验%s',
-                     turn,source,route.target,route.attack,route.normal,route.damage,
-                     '，有干扰风险' if route.guard_risk else '')
+        if self.scene.red_eyes:
+            logging.info('fusion-secondary: offer turn=%s %s→%s 已核敌方装备，估算ATK下界%s>%s；'
+                         '仅作战破候选，不算斩杀或主动效果，素材、实际打点及攻击权另验',
+                         turn,source,route.target,route.attack,self.scene.red_eyes.wall_attack)
+        else:
+            logging.info('fusion-secondary: offer turn=%s %s→%s 本体ATK估算%s 未受干扰伤害上界比较%s→%s '
+                         '仅条件路线，未计主动效果；素材页、实际打点与攻击权另验%s',
+                         turn,source,route.target,route.attack,route.normal,route.damage,
+                         '，有干扰风险' if route.guard_risk else '')
         return [route.target]+order
 
     def _pick(self,slot,frame):
