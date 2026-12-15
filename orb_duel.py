@@ -1781,6 +1781,7 @@ class Jaden:
         self.fusion_pick=None
         self.fusion_retry=None
         self.brave_fade=None
+        self.poly_knight_fade=None
         self.resume_grid=()
         self.waiting=False
         self.search_retry=None
@@ -1837,6 +1838,7 @@ class Jaden:
         self.fusion_pick=None
         self.fusion_retry=None
         self.brave_fade=None
+        self.poly_knight_fade=None
         self.resume_grid=()
         self.twin_bounce=False
         self.alt_retry=None
@@ -2377,6 +2379,55 @@ class Jaden:
         return (marked==[(x,y)] and [name for name,(u,v) in card_matches(frame,extra=True)
                 if abs(u*1626-x)<=3 and abs(v*971-y)<=3]==['brave'])
 
+    def _remember_poly_knight_fade(self,frame,reader):
+        receipt=self.fusion_retry
+        slots=((545,638),(652,638),(759,638),(866,638))
+        if (not receipt or receipt.pick[1:6]!=('poly','knight',652,638,'deck')
+                or self.target!=('fusion','poly') or receipt.grid.keys()!=set(slots)
+                or tuple(receipt.grid[p][:2] for p in slots)!=(
+                    ('own','deck'),('own','deck'),('own',None),('own',None))
+                or line(frame,reader,(1243,811,1360,837),.90)!='发动[奇迹结合]'):
+            return
+        self.poly_knight_fade=(receipt,{p:_extra_icon(frame,*p) for p in slots})
+
+    def _same_poly_knight_fade(self,frame,reader):
+        from duel_layout_evidence import opaque_picker_rails
+        receipt,icons=self.poly_knight_fade
+        if (receipt.pick is not self.fusion_pick or not 0<=time.monotonic()-receipt.sent<=15
+                or self.target!=('fusion','poly') or self.discard or self.resume_grid
+                or (self.routes and self.routes.active)
+                or not opaque_picker_rails(frame) or _picker_ready(frame) is not True
+                or line(frame,reader,(1243,811,1360,837),.90)!='发动[奇迹结合]'
+                or line(frame,reader,(584,232,826,268),.95) not in _FUSION_NAMES['knight']):
+            return False
+        # Gold is visible early; the later pulse keeps a marked blue frame.
+        # Either is evidence only on the original, uniquely marked slot.
+        grid=_FusionRetry._grid(frame)
+        if grid.keys()!=receipt.grid.keys():return False
+        picked=(652,638)
+        marked=[p for p in grid if _selected_own_slot(frame,*p) or _picker_marked(frame,*p,'own')]
+        if marked!=[picked]:return False
+        for p,(side,zone,art) in grid.items():
+            if (side!='own' and (p!=picked or side is not None)) or zone!='deck':return False
+            old=receipt.grid[p][2]
+            badge=_extra_icon(frame,*p)
+            old_badge=icons[p]
+            if p==(545,638):
+                # The left anchor is untouched by the fading preview.
+                if np.abs(art-old).mean()>4 or np.abs(badge-old_badge).mean()>4:return False
+                continue
+            # Raw card pixels change in the preview; contrast structure and
+            # the EX glyph must survive in this exact physical card slot.
+            chosen=p==picked
+            for a,b,maximum,minimum in ((old,art,22 if chosen else 20,.975 if chosen else .963),
+                                        (old_badge,badge,10 if chosen else 28,.975 if chosen else .99)):
+                if (min(a.std(),b.std())<10 or np.abs(a-b).mean()>maximum
+                        or np.corrcoef(a.ravel(),b.ravel())[0,1]<minimum):return False
+        known={_picker_slot(pos):k for k,pos in card_matches(frame,extra=True)}
+        return (known.get((652,639))=='knight'
+                and sum(k=='knight' for k in known.values())==1
+                and all(known.get((x,639))=='brave' for x in (759,866)))
+
     def _confirm_fusion_pick(self,frame,reader):
         turn,source,key,x,y,zone,art,target=self.fusion_pick
         extra=target==key
@@ -2398,7 +2449,10 @@ class Jaden:
         same=(selected==[(x,y)] and card_side(frame,x,y)!='enemy'
               and _material_zone(frame,x,y)==zone and np.abs(_fusion_art(frame,x,y)-art).mean()<=4)
         named=_fusion_name(frame,reader,key)
-        if not (same and named):
+        poly_knight=bool(self.poly_knight_fade and self.poly_knight_fade[0].pick is self.fusion_pick)
+        if poly_knight:
+            if not named or not self._same_poly_knight_fade(frame,reader):return None
+        elif not (same and named):
             if not self._same_faded_brave(frame):return None
             if not named:
                 # The translucent wide heading picked up a trailing horizontal
@@ -2435,10 +2489,10 @@ class Jaden:
         if key=='neos' and zone!='deck':self.gardna_finish=None
         if strict and key=='neos' and (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader):
             self.brave_proof=('neos',turn,source)
-        self.fusion_retry=_FusionRetry.arm(self,frame,reader,True)
+        self.fusion_retry=None if poly_knight else _FusionRetry.arm(self,frame,reader,True)
         if self.routes:self.routes.receipt(self.fusion_pick)
         self.fusion_pick=None
-        self.brave_fade=None
+        self.brave_fade=self.poly_knight_fade=None
         self.resume_grid=()
         self.waiting=False
         if extra:self.extra_cover_waits=0
@@ -3574,11 +3628,13 @@ class Jaden:
                 self.waiting=True
                 if self.fusion_pick:
                     self.fusion_retry=_FusionRetry.arm(self,frame,reader,False)
-                    self.brave_fade=None
+                    self.brave_fade=self.poly_knight_fade=None
                     if (self.fusion_retry and label=='选择融合怪兽' and name=='brave'
                             and self.fusion_source=='fusion' and self.fusion_pick[5] in (None,'deck')
                             and self.target==('fusion','fusion')):
                         self.brave_fade=(self.fusion_retry,_extra_icon(frame,*self.fusion_pick[3:5]))
+                    elif label=='选择融合怪兽' and name=='knight':
+                        self._remember_poly_knight_fade(frame,reader)
                 return pos,label+' · '+name
         # First occupied cell of a required choice, restricted to the duel overlay.
         if label in ('选择融合怪兽','选择融合素材'):
