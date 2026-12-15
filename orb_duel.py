@@ -1761,6 +1761,7 @@ class Jaden:
         self.bounce=False
         self.empty_checks=0
         self.phase_time=None
+        self.battle_entry_time=None
         self.earth_checked=False
         self.position_checked=False
         self.position_tried=set()
@@ -3312,6 +3313,15 @@ class Jaden:
             return text_target(boxes,choices,[.29,.2,.712,.99],frame.size,.65)
         # During the slide into battle the previous phase buttons can
         # remain visible after the heading changes. Let that menu close.
+        # The phase menu can outlast the first click and then appear as
+        # the new Battle menu. Do not retry or hit its End option mid-slide.
+        if self.battle_entry_time is not None:
+            if battle and phase_visible(frame):
+                self.battle_entry_time=None
+            elif time.monotonic()-self.battle_entry_time<4.0:
+                return None
+            else:
+                self.battle_entry_time=None
         if self.phase_time is not None:
             if not phase_visible(frame) and time.monotonic()-self.phase_time<1.45:
                 return None
@@ -3478,6 +3488,7 @@ class Jaden:
                 return None
             if cmd and cmd[1] in ('进入战斗阶段','结束回合'):
                 self.phase_time=time.monotonic()
+                if cmd[1]=='进入战斗阶段':self.battle_entry_time=self.phase_time
                 if cmd[1]=='结束回合':self.state='end'
             return cmd
         if battle:
