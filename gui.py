@@ -274,6 +274,14 @@ class AssistantUI:
                                         ('启动立即清路人',self.force_cleanup),('后台操作',self.background_input)]):
             options.columnconfigure(i%2,weight=1,uniform='options')
             ttk.Checkbutton(options,text=label,variable=var).grid(row=i//2,column=i%2,sticky='w',pady=u(8))
+        preset_row=ttk.Frame(task_page); preset_row.pack(fill='x',pady=(0,u(3)))
+        self.duel_settings_preset=tk.BooleanVar(value=plan.get('duel_settings_preset',False))
+        ttk.Checkbutton(preset_row,text='临时使用脚本决斗预设（结束时恢复）',
+                        variable=self.duel_settings_preset).pack(side='left')
+        self.preset_restore_button=ttk.Button(preset_row,text='恢复玩家决斗设置',
+                           command=self.restore_duel_settings)
+        self.preset_restore_button.pack(side='right',padx=(u(9),0))
+        self.preset_restore_worker=None
         rule(task_page,u(8))
         from reliability_ui import ReliabilityUI
         self.reliability=ReliabilityUI(self,task_page,plan,ROOT)
@@ -599,6 +607,7 @@ class AssistantUI:
             self.runner.configure_memory(quick,score)
 
     def toggle_idle_pve(self):
+        if self.preset_restoring():return
         if self.idle_pve.thread and self.idle_pve.thread.is_alive():
             if self.idle_pve.stop():self.status.set('独立PvE已关闭')
             return
@@ -931,6 +940,8 @@ class AssistantUI:
         training={'target_level':int(self.target.get()),'switch_characters':self.switch.get(),
                   'test_switch_limit':int(self.test_switch_limit.get()) if hasattr(self,'test_switch_limit') else 0}
         plan=({'loop':self.loop.get(),'fast':self.fast.get(),'tasks':tasks,'character_training':training,'pve_memory_win':self.pve_memory_win.get(),'pve_score_10000':self.pve_score_10000.get(),'background_input':self.background_input.get(),'scan_roster_on_start':self.scan_roster_on_start.get() if hasattr(self,'scan_roster_on_start') else True,'animation_speed_enabled':self.animation_enabled.get(),'animation_speed_multiplier':float(self.animation_multiplier.get()),'custom_assessment':copy.deepcopy(self.custom_assessment),'victory_mode':'comeback' if self.victory_mode.get().startswith('逆转') else 'normal'})
+        if hasattr(self,'duel_settings_preset'):
+            plan['duel_settings_preset']=self.duel_settings_preset.get()
         if hasattr(self,'force_cleanup'):
             plan['initial_cleanup']=self.force_cleanup.get()
         if hasattr(self,'reliability'):plan.update(self.reliability.options())
@@ -947,6 +958,7 @@ class AssistantUI:
             self.status.set('下次启动自动加载')
         except (ValueError,OSError) as e:messagebox.showerror('任务列表',str(e))
     def start(self, prepared=None):
+        if self.preset_restoring():return
         if prepared is None and getattr(getattr(self,'reliability',None),'busy',False):return
         if self.assessment_editor_open():
             self.assessment_editor.window.lift();return
@@ -984,6 +996,7 @@ class AssistantUI:
                 self.custom_assessment=copy.deepcopy(plan['custom_assessment'])
                 self.pve_memory_win.set(plan['pve_memory_win'] or plan['pve_score_10000'])
                 self.animation_enabled.set(plan['animation_speed_enabled']);self.animation_multiplier.set(str(plan['animation_speed_multiplier']))
+                self.duel_settings_preset.set(plan.get('duel_settings_preset',False))
                 self.assessment_summary.set(self.assessment_label())
                 self.reliability.limits=copy.deepcopy(plan['session_limits']);self.reliability.recovery=copy.deepcopy(plan['recovery'])
             if any(t['kind']=='orb' for t in plan['tasks']):
@@ -1017,7 +1030,8 @@ class AssistantUI:
             result=self.runner.run();self.events.put(('done',self.runner.stop_reason or ('本轮任务列表执行结束' if self.runner.completed_naturally else '已停止，进度已保存')))
         except Exception as error:
             logging.exception('任务执行失败')
-            self.events.put(('done',str(error) if self.runner.orb_session else '运行失败，请查看日志'))
+            from duel_settings import SettingsError
+            self.events.put(('done',str(error) if self.runner.orb_session or isinstance(error,SettingsError) else '运行失败，请查看日志'))
 
     def toggle_run(self):
         if self.worker and self.worker.is_alive():self.pause()
@@ -1077,6 +1091,38 @@ class AssistantUI:
             if self.runner.controls.paused:self.runner.controls.quit_requested=True
             else:self.runner.stop_requested=True
         self.status.set('当前战斗结算后结束并统计，按 '+self.shortcuts['stop']+'立即停止')
+    def preset_restoring(self):
+        thread=getattr(self,'preset_restore_worker',None)
+        return bool(thread and thread.is_alive())
+
+    def restore_duel_settings(self):
+        from duel_settings import JOURNAL_NAME
+        if self.reliability.running() or self.preset_restoring():
+            messagebox.showinfo('恢复玩家决斗设置','请先结束正在运行的任务。',parent=self.settings_window)
+            return
+        if not (ROOT / JOURNAL_NAME).exists():
+            messagebox.showinfo('恢复玩家决斗设置','没有待恢复的决斗设置。',parent=self.settings_window)
+            return
+        if getattr(self.idle_pve,'thread',None) and self.idle_pve.thread.is_alive():
+            messagebox.showinfo('恢复玩家决斗设置','请先关闭独立 PvE。',parent=self.settings_window)
+            return
+        self.preset_restore_button.configure(state='disabled')
+        self.status.set('正在恢复玩家决斗设置…')
+        def restore():
+            try:
+                from duel_assist import live_session_lock
+                from duel_settings import SettingsLease
+                from duel_settings_screen import DuelSettingsScreen
+                with live_session_lock(ROOT / '.live-session.lock'):
+                    result=SettingsLease(ROOT / JOURNAL_NAME,
+                        DuelSettingsScreen.from_config(load_config(self.config_path))).recover()
+                self.events.put(('preset_done', ('玩家决斗设置已恢复' if result else '没有待恢复的决斗设置', False)))
+            except Exception as exc:
+                logging.exception('手动恢复玩家决斗设置失败')
+                self.events.put(('preset_done', (str(exc),True)))
+        self.preset_restore_worker=threading.Thread(target=restore,daemon=True)
+        self.preset_restore_worker.start()
+
     def save_settings(self):
         if self.reliability.running():
             messagebox.showinfo('助手设置','请在任务结束后保存。',parent=self.settings_window)
@@ -1247,6 +1293,12 @@ class AssistantUI:
                 for counter,number in zip(self.counters,(duels,cleanup,switches,total,int(elapsed)//60)):
                     if counter.get()!=str(number):
                         counter.set(str(number))
+            elif kind=='preset_done':
+                message,failed=value
+                self.preset_restore_button.configure(state='normal')
+                self.status.set(message)
+                if failed and not self.closing:
+                    messagebox.showerror('恢复玩家决斗设置',message,parent=self.settings_window)
             elif kind=='done':
                 self.status.set(value);self.start_button.configure(state='normal');self.pause_button.configure(state='disabled');self.stop_button.configure(state='disabled')
                 self.set_queue_locked(False)
@@ -1266,7 +1318,7 @@ class AssistantUI:
             if excess>0:self.log.delete('1.0',f'{excess+1}.0')
             if follow:self.log.see('end')
             self.log.configure(state='disabled')
-        if self.closing and (not self.worker or not self.worker.is_alive()):self.root.destroy();return
+        if self.closing and not self.preset_restoring() and (not self.worker or not self.worker.is_alive()):self.root.destroy();return
         self.root.after(100,self.drain)
 
 def main():

@@ -39,6 +39,8 @@ def validate_plan(plan):
             raise ValueError(f'第 {index} 项任务必须是对象')
     if type(plan.setdefault('background_input', False)) is not bool:
         raise ValueError('后台输入开关必须为布尔值')
+    if type(plan.setdefault('duel_settings_preset', False)) is not bool:
+        raise ValueError('临时决斗预设开关必须为布尔值')
     if type(plan.setdefault('scan_roster_on_start', True)) is not bool:
         raise ValueError('全角色扫描开关必须为布尔值')
     if type(plan.setdefault('pve_memory_win', False)) is not bool:
@@ -426,15 +428,14 @@ class TaskRunner:
                 self.force_cleanup = False
             try:
                 if not self.resume_state:self.persist_session(force=True)
-                if not self.has_orb:
-                    self.memory_worker.start(self.base, self.base['pve_memory_win'], self.base['pve_score_10000'],
-                        self.memory_status, acquire_lock=False,
-                        blocked=lambda:self.controls.paused or self.controls.quit_requested)
-                result = self._run()
+                from duel_settings import JOURNAL_NAME
+                if (ROOT / JOURNAL_NAME).exists():
+                    self.on_task(None,'正在恢复上一次玩家决斗设置…')
+                    self._duel_settings_lease().recover()
+                result = self._run_with_duel_settings()
                 self.completed_naturally = bool(result and (not self.stop_requested or self.stop_reason) and not self.controls.quit_requested)
                 return result
             finally:
-                self.memory_worker.stop()
                 self.controls.quit_requested = True
                 if self.assistant:
                     self.total_duels += max(0, self.assistant.duels_completed-self._observed_duels)
@@ -451,6 +452,29 @@ class TaskRunner:
                 logging.info('升级奖励统计：预计本次获得%s钻石，剩余%s钻石；%s',
                              summary['earned_level_gems'],summary['remaining_level_gems'],summary['phase'])
                 self.controls.quit_requested = True
+
+    def _duel_settings_lease(self):
+        from duel_settings import JOURNAL_NAME, SettingsLease
+        from duel_settings_screen import DuelSettingsScreen
+        return SettingsLease(ROOT / JOURNAL_NAME, DuelSettingsScreen.from_config(self.base,self.ocr),
+                             lambda: self.controls.quit_requested or self.stop_requested)
+
+    def _run_with_duel_settings(self):
+        def execute():
+            try:
+                if not self.has_orb:
+                    self.memory_worker.start(self.base, self.base['pve_memory_win'], self.base['pve_score_10000'],
+                        self.memory_status, acquire_lock=False,
+                        blocked=lambda:self.controls.paused or self.controls.quit_requested)
+                return self._run()
+            finally:
+                # Stop other game input before attempting to restore the menu.
+                self.memory_worker.stop()
+
+        if not self.plan.get('duel_settings_preset',False):
+            return execute()
+        self.on_task(None,'正在记录玩家设置并切换临时决斗预设…')
+        return self._duel_settings_lease().run(execute)
 
     def memory_status(self, message):
         logging.info('任务内存模式：%s', message)

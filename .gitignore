@@ -30,3 +30,7 @@ virtual_display_state*.json
 update_settings.json
 update_result.json
 assessment_mappings.local.json
+
+# Player settings captured before switching a local duel preset
+/duel_settings_restore.json
+/duel_settings_restore.tmp
