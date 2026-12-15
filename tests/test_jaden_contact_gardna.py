@@ -367,6 +367,45 @@ class ContactGardnaTests(unittest.TestCase):
         self.assertEqual(self.modal()[1],'选择融合素材 · mole')
         self.assertIsNone(self.j.brave_proof)
 
+    def finishing_menu(self):
+        from jaden_routes import Routes
+        self.fusion()
+        self.first()
+        self.j.routes=Routes()
+        self.j.routes.approved=True
+        self.j.target=('fusion','fusion')
+        self.j.gardna_finish=(3,3400,())
+        self.im.paste(self.im.crop((497,587,585,697)),(604,587))
+        self.text[655,583,672,606]='3'
+        self.cards.append(('gardna',orb.px(652,638)))
+        icon=Image.frombytes('1',(16,16),bytes.fromhex(orb._BRAVE_BADGES['field']))
+        self.im.paste((0,0,0),(613,672,631,690))
+        self.im.paste((200,110,25),(614,673,630,689),icon)
+
+    def test_finishing_deck_alias_requires_exact_receipt_on_confirmation(self):
+        self.finishing_menu()
+        with patch('jaden_route_vision.gardna_finish',return_value=self.j.gardna_finish):
+            self.assertEqual(self.modal(),(orb.px(545,638),'选择融合素材 · alias'))
+        self.assertEqual(self.j.fusion_pick[:6],(3,'fusion','alias',545,638,'deck'))
+        self.selected(self.gardna)
+        self.assertIsNone(self.modal())
+        self.selected('元素一英雄次新宇侠')
+        with patch.object(orb,'_material_zone',return_value='hand'):self.assertIsNone(self.modal())
+        with patch.dict(self.text,{(1243,811,1360,837):'发动[奇迹接触]'}):self.assertIsNone(self.modal())
+        self.assertEqual(self.modal()[1],'确认选择')
+        self.j.begin(5)
+        self.assertIsNone(self.j.gardna_finish)
+
+    def test_no_spending_hand_unknown_or_wrong_card_to_spare_field_gardna(self):
+        with patch('jaden_route_vision.gardna_finish',return_value=(3,3400,())):
+            for zone in (None,'field','hand','grave','deck'):
+                self.setUp()
+                self.finishing_menu()
+                if zone=='deck':self.text[548,583,565,606]='3'
+                with self.subTest(zone=zone), patch.object(orb,'_material_zone',
+                        side_effect=lambda f,x,y:zone if x==545 else 'field'):
+                    self.assertEqual(self.modal()[1],'选择融合素材 · gardna')
+
     def test_no_wrong_phase_zone_unknown_or_misleading_alias(self):
         self.fusion()
         self.first()
@@ -381,3 +420,54 @@ class ContactGardnaTests(unittest.TestCase):
         with patch.object(orb,'card_side',return_value='enemy'):self.assertIsNone(self.modal())
         self.cards=[('unknown',orb.px(545,638))]
         self.assertIsNone(self.modal())
+
+
+@unittest.skipUnless(os.environ.get('JADEN_BAKURA_ARCHIVE'),'optional 135303-d00547f frames')
+class GardnaFinisherReplay(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        from duel_assist import OCRReader
+        cls.reader=OCRReader()
+
+    def read(self,n):
+        self.reader.begin_frame()
+        with Image.open(Path(os.environ['JADEN_BAKURA_ARCHIVE'])/f'{n:03d}.png') as im:
+            return im.convert('RGB')
+
+    def test_two_attacks_instead_of_spending_the_only_ready_600(self):
+        game=orb.OrbSession(None,{'deck':{'manual_profile':None}},
+                            SimpleNamespace(stop_requested=False,on_task=lambda *_:None),0)
+        game.stage='match'
+        bot=game.turns=orb.Jaden(None,production_routes=True)
+        self.assertTrue(bot.observe_deck(self.read(1)))
+        bot.begin(5)
+        for n in range(41,53):
+            self.assertTrue(game.step(self.read(n),self.reader),n)
+        self.assertEqual(bot.brave_proof,('neos',5,'fusion'))
+        self.assertEqual(bot.gardna_finish[:2],(5,3400))
+        self.assertEqual(game.step(self.read(53),self.reader)[1],'选择融合素材 · alias')
+        self.assertEqual(bot.fusion_pick[:6],(5,'fusion','alias',545,638,'deck'))
+        # Historical 054 actually highlighted the attack-position Gardna.
+        self.assertIsNone(game.step(self.read(54),self.reader))
+        self.assertTrue(bot.waiting)
+
+    def test_lp_unknown_no_damage_window_and_changed_board(self):
+        import jaden_route_vision as v
+        start=self.read(45)
+        for life in (None,3200,3500,4000):
+            with patch.object(orb,'opponent_lp',return_value=life):
+                self.assertIsNone(v.gardna_finish(start,self.reader,5))
+        with patch.object(v,'count',return_value=None):
+            self.assertIsNone(v.gardna_finish(start,self.reader,5))
+        proof=v.gardna_finish(start,self.reader,5)
+        self.assertTrue(proof)
+        second=self.read(53)
+        self.assertIs(v.gardna_finish(second,self.reader,5,proof),proof)
+        self.assertIsNone(v.gardna_finish(second,self.reader,5,(5,3300,proof[2])))
+        for x,y in ((714,374),(813,374),(912,374),(714,468),(912,468),
+                    (719,286),(813,286),(906,286),(709,527),(1006,520)):
+            with self.subTest(slot=(x,y)):
+                changed=second.copy()
+                changed.paste((13,24,36),(x-28,y-31,x+28,y+31))
+                self.reader.begin_frame()
+                self.assertIsNone(v.gardna_finish(changed,self.reader,5,proof))

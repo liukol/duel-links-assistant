@@ -89,6 +89,56 @@ def turn_ok(frame,reader,turn):
             and _same(frame,reader,(921,101,1067,127),'你行动步骤',confidence=.90))
 
 
+def _gardna_runway(frame):
+    """All five opposing monster lanes and three back slots, not an OCR miss."""
+    lanes=empty_lanes(frame)
+    if all(lanes):return True
+    # On the night rooftop only the left shared and right back *interiors*
+    # fail the daylight black-level check. Require those actual mat details
+    # and repeat all rail, texture and obstruction checks under a local lift.
+    if (not all(lanes[i] for i in (0,1,2,4,5,6))
+            or not _match(frame,714,468,28,38,'4000000c0c44a480fe832706ff00e0bf',10)
+            or not _match(frame,906,283,26,35,'9f0308089908080980be1f3da0f3f770',10)):
+        return False
+    return all(empty_lanes(frame.point(lambda p:p+12 if p<80 else p)))
+
+
+def gardna_finish(frame,reader,turn,previous=None):
+    """Pre-spell witness, then fresh corroboration on the second Brave grid.
+
+    Six grave cards + Neos + field Gardna give Brave at MOST 3200. With
+    deck Alius, credit only the visible Scarab, Neos and Alius (2800);
+    the one upright Gardna adds 600. No credit for the set card, unseen
+    grave cards or a future flip. This is not authorization to attack.
+    """
+    if not turn_ok(frame,reader,turn) or turn<2 or ui.large_card(frame):return None
+    life=ui.opponent_lp(frame,reader)
+    lp_box=(1256,212,1327,249) if previous else (1256,312,1327,347)
+    if (not life or not 3200<life<=3400 or not _same(frame,reader,lp_box,str(life),confidence=.93)
+            or not _gardna_runway(frame) or ui.enemy_backrow_visible(frame)
+            or any(ui.field_stats(frame,reader,True))):return None
+    # Only these strips remain visible above the material picker. Never
+    # infer 600 ATK or a card name from a covered stat line.
+    strips=tuple(np.asarray(frame.crop(box),dtype=np.int16)
+                 for box in ((680,521,738,535),(977,504,1035,536)))
+    if previous:
+        if ((turn,life)!=previous[:2] or len(previous[2])!=len(strips) or any(np.abs(a-b).mean()>4
+                for a,b in zip(strips,previous[2]))):return None
+        return previous
+    if (not ui.phase_visible(frame) or not board_exposed(frame,.50) or _transition(frame)
+            or list(ui.field_stats(frame,reader))!=[(600,(714,607))]
+            or _identity(frame,reader,714,607)!='gardna'
+            or not _back(frame,813,565)
+            or not _same(frame,reader,(767,616,866,641),'DEF1300',confidence=.90)
+            or not (empty_at(frame,912,521) or (
+                _match(frame,912,564,24,41,'f77d3c32363cefef000f18036070ffff',10)
+                and empty_at(frame.point(lambda p:p+12 if p<80 else p),912,521)))
+            or count(frame,reader,'grave')!=6
+            or not _match(frame,1005,548,29,40,'6a72517852b5a4f60004f7ff5373ffff',10)):
+        return None
+    return turn,life,strips
+
+
 @dataclass(frozen=True)
 class Scene:
     goal: str

@@ -1612,6 +1612,7 @@ class Jaden:
         self.alt_retry=None
         self.contact=False
         self.brave_proof=None
+        self.gardna_finish=None
         self.fusion_pick=None
         self.fusion_retry=None
         self.brave_fade=None
@@ -1661,6 +1662,7 @@ class Jaden:
         self.observed_turn=turn
         self.contact=False
         self.brave_proof=None
+        self.gardna_finish=None
         self.fusion_pick=None
         self.fusion_retry=None
         self.brave_fade=None
@@ -2109,12 +2111,14 @@ class Jaden:
         if level!=('7' if extra else _BRAVE_LEVELS[key]):return None
         strict=target=='brave' and source in _BRAVE_MATERIAL_RANK
         if strict and key==('gardna' if contact else 'alias'):
-            if source=='fusion' and self.brave_proof==('spare-field-mole',turn,source):
+            if source=='fusion' and self.brave_proof in (('spare-field-mole',turn,source),
+                                                         ('spare-field-gardna',turn,source)):
                 # The alternative was verified before the click. The selected
                 # Alius must still be that exact deck copy, not hand or field.
                 if zone!='deck' or not self._brave_fusion_page(frame,reader):return None
             elif not self._last_brave_material(frame,reader,card_matches(frame),True):return None
         self.brave_proof=None
+        if key=='neos' and zone!='deck':self.gardna_finish=None
         if strict and key=='neos' and (self._brave_contact_page if contact else self._brave_fusion_page)(frame,reader):
             self.brave_proof=('neos',turn,source)
         self.fusion_retry=_FusionRetry.arm(self,frame,reader,True)
@@ -3044,7 +3048,7 @@ class Jaden:
             self.extra_cover_waits+=1
             return None
         options=card_matches(frame,extra=True) if choosing_extra else card_matches(frame)
-        spare_mole=False
+        spare_field=None
         if choosing_extra:
             from jaden_extra import ExtraBoard, order_extra
             context=self.extra_board if hasattr(self,'extra_board') else ExtraBoard(turn=self.turn or 1)
@@ -3080,16 +3084,31 @@ class Jaden:
             verified=self._verified_brave_slots(frame,reader,title,options)
             ranked=rank_brave_materials(self.fusion_source,self.materials,verified)
             if not ranked:return None
-            if (self.fusion_source=='fusion' and ranked[0][0]=='mole'
+            if (self.fusion_source=='fusion' and (ranked[0][0]=='mole'
+                    or (ranked[0][0]=='gardna' and self.gardna_finish))
                     and self.brave_proof==('neos',self.turn,'fusion')
                     and self._brave_fusion_page(frame,reader)):
                 def zone_at(point):
                     x=545+107*round((point[0]*1626-545)/107)
                     return _material_zone(frame,x,638 if point[1]*971<698 else 757)
-                ranked=rank_brave_materials('fusion',self.materials,verified,zone_of=zone_at)
-                spare_mole=ranked[0][0]=='alias' and zone_at(ranked[0][1])=='deck'
+                if ranked[0][0]=='mole':
+                    ranked=rank_brave_materials('fusion',self.materials,verified,zone_of=zone_at)
+                    if ranked[0][0]=='alias' and zone_at(ranked[0][1])=='deck':
+                        spare_field='spare-field-mole'
+                elif (self.routes and self.routes.approved and not self.routes.active
+                        and self.target==('fusion','fusion') and not self.attacked
+                        and zone_at(ranked[0][1])=='field'
+                        and sum(k=='gardna' for k,_ in ranked)==1):
+                    # A compulsory menu, not an instruction to cast. Bind one
+                    # real deck copy and preserve both Gardna and the sole Mole.
+                    from jaden_route_vision import gardna_finish
+                    deck=[(k,p) for k,p in verified if k=='alias' and zone_at(p)=='deck']
+                    if deck and gardna_finish(frame,reader,self.turn,self.gardna_finish):
+                        ranked=deck[:1]
+                        spare_field='spare-field-gardna'
+                        logging.info('fusion-route: 保留场上死灵600补刀，改用牌组次新宇侠 turn=%s',self.turn)
             last=('gardna' if self.fusion_source=='instant' else 'alias')
-            if ranked[0][0]==last and not spare_mole and not self._last_brave_material(frame,reader,options,False):return None
+            if ranked[0][0]==last and not spare_field and not self._last_brave_material(frame,reader,options,False):return None
             order=[ranked[0][0]]
             options=ranked
             label='选择融合素材'
@@ -3153,8 +3172,8 @@ class Jaden:
                         if (self.fusion_source=='poly' or self.fusion_type!='brave') and not _fusion_prompt(
                                 frame,reader,self.fusion_source):continue
                         if not self._remember_fusion_pick(frame,reader,name,pos,False):continue
-                    if spare_mole:
-                        self.brave_proof=('spare-field-mole',self.turn,self.fusion_source)
+                    if spare_field:
+                        self.brave_proof=(spare_field,self.turn,self.fusion_source)
                     elif self.brave_proof:
                         last='gardna' if self.fusion_source=='instant' else 'alias'
                         self.brave_proof=(name,self.turn,self.fusion_source) if name==last else None
@@ -3717,12 +3736,17 @@ class Jaden:
                 if action=='support' and name=='cyclone' and not self.cyclone_ready:continue
                 self.target=action,name
                 self.hand_point=point
+                self.gardna_finish=None
                 self.neos_floor=self.pending_neos_slot=None
                 if (self.target==('fusion','fusion') and turn>1 and self.observed_turn==turn
                         and frame is not None and frame.size==(1626,971) and reader is not None):
                     rear=_neos_rear(frame)
                     self.neos_floor=(turn,point,rear,_neos_floor(frame,813,566),
                                      _neos_dark_pair(frame,reader,rear))
+                    if (goal_ready and self.routes and self.routes.approved and not self.routes.offer
+                            and not self.extra_board.enemies and self.extra_board.allies==(600,)):
+                        from jaden_route_vision import gardna_finish
+                        self.gardna_finish=gardna_finish(frame,reader,turn)
                 self.state='hand'
                 self.action_time=time.monotonic()
                 self.tried.add(name)
