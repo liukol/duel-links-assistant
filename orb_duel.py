@@ -1070,11 +1070,12 @@ def _logged_direct_attacker(frame,reader,turn,enemies):
     return next((unit for unit in enemies if unit[1]==lane),None)
 
 
-def target_slot(frame,reader,power,*,strongest=False,intercept=False,preferred=None,strict=False,defending=False):
-    """Match a face-up attacker to its portrait in the legal target list."""
+def target_slot(frame,reader,power,*,strongest=False,intercept=False,preferred=None,strict=False,
+                defending=False,seen_attackers=None):
+    """Match a face-up attacker to its portrait; injected stats must be verified in this frame."""
     import cv2
     if not power:return None
-    seen=list(field_stats(frame,reader,True))
+    seen=list(field_stats(frame,reader,True) if seen_attackers is None else seen_attackers)
     enemies=sorted(enemy_defenders(frame,reader,seen) if defending else seen,reverse=strongest)
     if intercept and len(enemies)>1:
         enemies.sort(key=lambda item:attack_arrow(frame,*item[1]),reverse=True)
@@ -3767,6 +3768,14 @@ class Jaden:
             legal=legal_enemy_slots(frame)
             if legal and any(card_side(frame,x,y)=='own' for y in (639,757)
                              for x in (545,652,759,866,973,1080)):return None
+            from jaden_battle_evidence import zero_atk_target
+            zero=zero_atk_target(self,frame,reader,legal)
+            if zero:
+                choice=self._remember_panel(frame,zero,'attack','选择已核实攻击目标 · 0 ATK',True)
+                if choice:
+                    self.waiting=True
+                    self.action_time=time.monotonic()
+                    return choice
             if (legal==[(545,639),(652,639)] and ok=='确认' and not self.waiting
                     and self.state in ('attack_target','battle') and not bounce and not defending
                     and self.planned_defender is None and self.pending_attacker in self.attacked
