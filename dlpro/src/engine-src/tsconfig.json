@@ -1,0 +1,17 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "esModuleInterop": true,
+    "sourceMap": true,
+    "strict": true,
+    "rootDir": "./",
+    "outDir": "./dist/types",
+    "paths": {
+      "~/*": ["./*"]
+    },
+    "types": ["node", "emscripten"]
+  },
+  "include": ["./src/**/*", "./tests/**/*", "./scripts/**/*"]
+}

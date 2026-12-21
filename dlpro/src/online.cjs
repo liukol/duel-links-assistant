@@ -1,0 +1,17 @@
+process.env.ONLINE='1'
+require('./testlib.cjs')(async({p,op,click,txt,shot,assert})=>{
+ p.on('requestfailed',r=>console.log('fail',r.failure()?.errorText,r.url().slice(-32)))
+ await p.waitForFunction(()=>document.querySelectorAll('#deckpane .pic[data-origin]').length>13,{},{timeout:22000}).catch(()=>{})
+ let info=await p.evaluate(()=>[...document.querySelectorAll('#deckpane .pic,.p-big')].map(x=>[x.dataset.pic,x.dataset.origin,x.querySelector('img')?.naturalWidth]))
+ console.log(info)
+ console.log('card reference requests',await p.evaluate(()=>performance.getEntriesByType('resource').filter(x=>x.name.startsWith('https://')).length))
+ await shot('editor-live',{fullPage:true})
+ const details=p.locator('.p-big')
+ await click('inspect',89631139)
+ await p.waitForFunction(()=>document.querySelector('.p-big')?.dataset.origin,undefined,{timeout:16000}).catch(()=>{})
+ console.log(await details.getAttribute('title'))
+ await click('pics');await p.selectOption('#imageMode','offline');await click('close');await p.waitForSelector('.p-big[data-origin=text]')
+ await p.reload();await p.waitForSelector('.p-big[data-origin=text]',{timeout:14000})
+ console.log('offline after reopen',await txt('#pictureSetting'))
+ assert(info.some(x=>x[1]==='ref'))
+})

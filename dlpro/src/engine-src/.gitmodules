@@ -1,0 +1,4 @@
+[submodule "cpp/ygo"]
+	path = cpp/ygo
+	url = https://github.com/edo9300/ygopro-core.git
+	branch = master

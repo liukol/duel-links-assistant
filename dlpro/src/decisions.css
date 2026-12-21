@@ -1,0 +1,142 @@
+body.playing:has(.pickTray)>#toast.show{top:31vh;bottom:auto!important;max-width:min(90%,425px);text-align:center}
+ /* Confirmation, response and material choices share a horizontal card strip.
+   Its footprint is reserved on the table so targets remain tappable. */
+.playing .table:has(.pickTray){--tray-height:clamp(196px,31cqh,300px)}
+.playing .table:has(.pickTray) :is(.myHand,.pilot.self,.tableSkill,.phaseOrb,.timingSwitch){visibility:hidden;pointer-events:none}
+.playing .table:has(.pickTray) .arena{
+ --free:calc(88cqh - var(--tray-height));
+ top:10.5%;height:var(--free);width:min(98cqw,calc(var(--free)*1.43));--cardH:min(calc(var(--free)*.17),17cqw)
+}
+#prompt .decision.pickTray{
+ bottom:0;left:0;right:0;max-width:none;padding:0 10px 9px;
+ display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:3px;height:var(--tray-height);
+ border-top:1px solid #537082;background:linear-gradient(175deg,#162d42 0%,#0a1728 80%);box-shadow:0 -4px 16px #02071480
+}
+.trayHeader,.trayCaption,.materialProgress,.chainFlow,.pickScroller,.pickTray .responseRow{display:flex;min-width:0;align-items:center}
+.trayHeader{position:relative;min-height:38px;gap:14px;border-bottom:1px solid #7896ad38;justify-content:flex-start}
+.trayCaption{gap:9px;flex:none;font-size:clamp(13px,2.15cqw,17px)}
+.trayCaption strong{color:#eff9ff;line-height:1.2}
+.trayCaption .tag{font-size:11px;padding:3px 7px;white-space:nowrap}
+.trayHeader>button{margin-left:auto;flex:none;white-space:nowrap;padding:4px 8px;font-size:12px;min-height:27px}
+.materialProgress,.chainFlow{gap:10px;color:#c4d0e3;font-size:12px;line-height:1.4}
+.materialProgress .pickCount{color:#8ef1d6;flex:none;font-variant-numeric:tabular-nums}
+.materialProgress span,.chainFlow span,.trayCaption strong,.candidate em{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.materialProgress .taken,.chainFlow b{color:#ffdc93}
+.materialProgress .toSummon{color:#b8daff}
+.materialProgress .linkGauge{display:flex;align-items:center;flex:none;gap:4px;padding:3px}
+.linkGauge i{display:block;width:8px;height:8px;transform:rotate(45deg);border:1px solid #82c8eb;border-radius:1px;background:#0a1726}
+.linkGauge i.lit{background:#8aeaff;box-shadow:0 0 5px #67d9fb}
+.chainFlow{overflow-x:auto;white-space:nowrap;scrollbar-width:thin}
+.chainFlow span{flex:none}
+.pickScroller{min-height:0;gap:2px;width:100%}
+.pickScroller .slidePick{flex:none;display:block;padding:0;width:26px;height:46%;min-height:32px;max-height:60px;font:26px/1 Arial;color:#a2f3e0;background:#34516455;border-color:#3c5469}
+.pickScroller .slidePick:disabled{opacity:.2}
+.pickScroller.fits .slidePick{visibility:hidden}
+.pickTray .optionRow{
+ flex:1;min-width:0;height:100%;max-height:none;align-items:stretch;justify-content:flex-start;
+ gap:9px;flex-wrap:nowrap;overflow-x:auto;overflow-y:hidden;padding:5px 4px;touch-action:pan-x;overscroll-behavior:contain;
+ scrollbar-width:thin;scrollbar-color:#516d81 transparent;scroll-padding-inline:8px
+}
+.pickTray .optionRow>:first-child{margin-left:auto}
+.pickTray .optionRow>:last-child{margin-right:auto}
+.pickTray .candidate{
+ --team:#76bffd;flex:none;position:relative;padding:3px 4px;gap:2px;background:#0a1728;border:1px solid #39536f;border-radius:7px;
+ display:flex;width:clamp(77px,12cqh,114px);height:100%;max-width:none;min-height:0;align-items:center;justify-content:center;touch-action:pan-x
+}
+.pickTray .candidate.opposing{--team:#ff9d96}
+.pickTray .candidate:hover{border-color:var(--team);background:#152c40}
+.pickTray .candidate:focus-visible{outline:2px solid #b6d9fa;outline-offset:1px}
+.pickTray .candidate.picked{border-color:#ffdf97;background:#483925;box-shadow:0 0 0 2px #edbe69,0 0 10px #efaa473d;color:#fff8cf}
+.pickTray .candidate>b,.pickTray .candidate>small,.pickTray .candidate em{display:block;flex:none;max-width:100%;font-size:clamp(10px,1.46cqh,12px);line-height:1.24}
+.pickTray .candidate>small{color:var(--team);font-size:clamp(10px,1.36cqh,11px)}
+.pickTray .candidate em{color:#ffe8b1;font-style:normal;font-size:11px}
+.pickTray .candidate .optionPic{
+ display:flex;flex:1;align-items:center;justify-content:center;aspect-ratio:auto;min-height:0;
+ width:100%;padding:0;overflow:visible
+}
+.pickTray .optionPic :is(.pic,.cardBack){
+ display:grid;aspect-ratio:44/64;min-height:0;max-width:100%;max-height:100%;width:auto;height:100%;flex:none;float:none;margin:0
+}
+.pickTray .horizontal .optionPic :is(.pic,.cardBack){width:65%;height:auto;transform:rotate(-90deg)}
+.pickTray .optionPic b,.pickTray .optionPic i{position:absolute;top:0;line-height:1.3;padding:1px 4px;z-index:2;font:700 11px/1.35 Consolas,monospace;border-radius:4px}
+.pickTray .optionPic i{left:-2px;background:#071423ee;color:#ffe29b}
+.pickTray .optionPic b{right:-2px;color:#271806;background:#ffdc87;font-size:14px}
+.pickTray .responseRow{flex:none;flex-wrap:nowrap;justify-content:center;gap:9px}
+.pickTray .responseRow button,.posCommit{flex:0 1 150px;min-height:36px;font-size:14px;font-weight:700;line-height:1.2;padding:8px 10px;white-space:nowrap}
+#prompt .primary:disabled{background:#1e2b3c;color:#8d9aaa;border-color:#3b4d60;opacity:1;box-shadow:none;cursor:not-allowed}
+.playing .table:has(.pickTray) .arena .dc.usable:not(.marked) .physical{box-shadow:0 0 0 2px #80e9ae,0 0 10px #53d99184}
+.playing .arena .dc.marked .physical{box-shadow:0 0 0 3px #ffdf92,0 0 15px #f2b646ad}
+.playing .arena .marked:after{content:"";width:0;height:0;position:absolute;bottom:calc(100% + 4px);left:calc(50% - 7px);border:7px solid transparent;border-top:9px solid #fff5d3;border-bottom:0;filter:drop-shadow(0 1px 2px #000)}
+.playing .arena .attached .physical{box-shadow:0 0 0 2px #baafff;opacity:.8}
+.playing .arena .attached .touchFlag{background:#d4caff;color:#302853}
+.playing .table:has(.onBoard) .zc.target{border-color:#ffe192;background:#dfb04324;color:#ffe59e;box-shadow:inset 0 0 15px #fdbf3528,0 0 9px #f9c74c55}
+#prompt .pickDetail{display:flex;position:absolute;top:1%;left:50%;transform:translateX(-50%);z-index:23;max-width:67%;max-height:8.5cqh;min-height:0;overflow:hidden;background:#0b1b2bf7;border:1px solid #497089;padding:6px 12px;box-shadow:0 4px 14px #01060e60;white-space:nowrap}
+#prompt .pickDetail>span{overflow:hidden;text-overflow:ellipsis;width:100%}
+#prompt .pickDetail b{margin-right:8px;color:#fff2c5}
+#prompt .pickDetail .mobileEffect{display:none}
+.windowReq .effectQuestion{font-size:15px;text-align:center;color:#e4efff;line-height:1.55}
+.triggerText{display:flex;align-items:center;gap:12px;background:#061523a6;border:1px solid #304155;padding:10px;border-radius:8px;min-height:85px}
+.triggerText .effectPic{min-height:0;display:flex;flex:none;border:0;border-radius:3px;padding:0;background:none;width:65px}
+.triggerText .effectPic .pic{width:100%;margin:0;float:none;height:auto;aspect-ratio:44/64}
+.triggerText>div{color:#c7d7e9;font-size:13px;line-height:1.6;overflow:auto;max-height:22cqh;white-space:pre-line;scrollbar-width:thin;user-select:text}
+.triggerText p{margin:0}
+.triggerText b{color:#ffdf96}
+.windowReq .choices.yesNo{flex-wrap:nowrap;gap:12px}
+.windowReq .choices.positionOptions{justify-content:center}
+.windowReq .choices.positionOptions .choice{font-size:14px;gap:8px;min-width:0;max-width:48%;background:#0d1c2b;padding:10px 5px}
+.windowReq .choices.positionOptions .choice.picked{color:#ffe8b9;background:#403324;border-color:#ffd48d;box-shadow:inset 0 0 0 1px #efd28c}
+.positionOptions .posImage{display:grid;place-items:center;width:min(29cqw,110px,21cqh);aspect-ratio:1}
+.windowReq .positionOptions .posImage :is(.pic,.cardBack){height:100%;width:auto;max-width:100%;aspect-ratio:44/64;padding:0}
+.windowReq .posName{text-align:center;font-size:14px;color:#ddeaff}
+.windowReq .posCommit{flex:none;width:62%;margin-inline:auto}
+@media(max-width:900px){
+ #prompt .pickDetail{width:98%;max-width:none;top:.5%;height:9.5cqh;max-height:9.5cqh;padding:4px 9px;white-space:normal;display:flex;flex-wrap:nowrap;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px}
+ #prompt .pickDetail>span:first-child{white-space:nowrap;flex:none}
+ #prompt .pickDetail .mobileEffect{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;color:#d0deee;font-size:12px;line-height:1.35}
+ .pickTray .responseRow button{flex-basis:134px;min-height:34px;font-size:13px}
+}
+@container (max-width:565px){
+ #prompt .decision.pickTray{padding:0 5px 6px;gap:1px}
+ .trayHeader{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;row-gap:1px;column-gap:4px;padding:3px 4px;min-height:33px}
+ .trayCaption{grid-column:1;grid-row:1/-1;font-size:13px;gap:5px}
+ .trayCaption .tag{font-size:10px;padding:2px 4px}
+ .trayHeader:has(.materialProgress,.chainFlow) .trayCaption{grid-row:1}
+ .trayHeader>button{grid-column:2;grid-row:1/-1;padding:4px 6px;font-size:11px}
+ .materialProgress,.trayHeader .chainFlow{grid-column:1;grid-row:2;gap:6px;font-size:11px}
+ .pickScroller .slidePick{width:19px;font-size:22px}
+ .pickTray .optionRow{gap:7px;padding:5px 4px}
+ .pickTray .candidate{width:clamp(74px,20cqw,90px);padding:2px 3px}
+ .pickTray .candidate small{font-size:10px}
+ .pickTray .responseRow{gap:5px}
+ .pickTray .responseRow button{padding:6px 9px;min-width:0}
+}
+@container (max-height:540px){
+ .playing .table:has(.pickTray) .arena{--free:calc(88cqh - clamp(158px,35cqh,188px))}
+ #prompt .decision.pickTray{height:clamp(158px,35cqh,188px);padding:0 6px 4px}
+ .trayHeader{min-height:28px;gap:7px}
+ .trayCaption{font-size:13px}
+ .trayHeader>button{font-size:11px;min-height:24px;padding:2px 6px}
+ .pickTray .responseRow button{min-height:30px;font-size:12px;padding:4px 9px}
+ .pickTray .candidate{width:74px;padding:2px}
+ .pickTray .optionRow{padding:3px 4px}
+ .pickTray .candidate em{display:none}
+ #prompt .pickDetail .mobileEffect{display:none}
+ .windowReq .choices.positionOptions .choice{padding:4px;font-size:12px;gap:3px}
+}
+@container (max-height:410px) and (min-aspect-ratio: 3/2){
+ #prompt .decision.pickTray{height:36cqh;min-height:88px;grid-template-columns:minmax(105px,21%) minmax(0,1fr) minmax(98px,18%);grid-template-rows:1fr;padding:4px;gap:4px}
+ .playing .table:has(.pickTray) .arena{--free:calc(88cqh - max(36cqh,88px))}
+ .pickTray .trayHeader,.pickTray .trayCaption,.pickTray .responseRow,.pickTray .materialProgress{display:flex;flex-direction:column;gap:3px;align-items:center;justify-content:center;text-align:center;max-height:100%;border:0;overflow:auto}
+ .pickTray .trayHeader .tag,.pickTray .trayHeader .taken{display:none}
+ .trayCaption strong,.trayHeader .chainFlow span,.trayHeader .materialProgress span{font-size:11px;max-width:100%;white-space:normal;overflow:hidden}
+ .pickTray .trayHeader>button{margin:2px 0 0}
+ .pickTray .responseRow button{flex:0 0 auto;width:100%;min-height:25px}
+ .pickTray .candidate{width:66px;gap:1px}
+ .pickTray .candidate>b,.pickTray .candidate>small{font-size:10px}
+ .pickTray .optionRow{padding:3px 4px;gap:6px}
+ .pickTray .slidePick{width:18px}
+ .pickTray .optionPic b,.pickTray .optionPic i{font-size:9px;padding:1px 2px}
+ .triggerText{min-height:0}
+ .triggerText .effectPic{width:38px}
+}
+

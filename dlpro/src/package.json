@@ -1,0 +1,16 @@
+{
+  "name": "dlpro-practice",
+  "version": "0.6.0",
+  "private": true,
+  "dependencies": {
+    "esbuild": "^0.28.2",
+    "fflate": "^0.8.4",
+    "ocgcore-wasm": "^0.1.7",
+    "playwright-core": "^1.66.1"
+  },
+  "scripts": {
+    "build": "node build.cjs --pack",
+    "test": "node test-all.cjs",
+    "test:core": "node test-all.cjs --core"
+  }
+}

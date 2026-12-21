@@ -1,0 +1,8 @@
+* text=auto eol=lf
+*.wasm binary
+DLPRO.html linguist-generated=true
+src/engine-src/** linguist-vendored
+src/ygopro/** linguist-vendored
+src/pool.json linguist-generated=true
+src/scripts.json linguist-generated=true
+src/package-lock.json linguist-generated=true

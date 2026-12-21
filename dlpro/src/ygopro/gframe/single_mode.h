@@ -1,0 +1,30 @@
+#ifndef SINGLE_MODE_H
+#define SINGLE_MODE_H
+
+#include <cstdint>
+
+namespace ygo {
+
+class SingleMode {
+public:
+	static bool StartPlay();
+	static void StopPlay(bool is_exiting = false);
+	static void SetResponse(unsigned char* resp, unsigned int len);
+	static void SinglePlayThread();
+	static bool SinglePlayAnalyze(unsigned char* msg, unsigned int len);
+	
+	static void SinglePlayRefresh(int flag = 0xf81fff);
+	static void SingleRefreshLocation(int player, int location, int flag);
+	static void SinglePlayRefreshHand(int player, int flag = 0x781fff);
+	static void SinglePlayRefreshGrave(int player, int flag = 0x181fff);
+	static void SinglePlayRefreshDeck(int player, int flag = 0x181fff);
+	static void SinglePlayRefreshExtra(int player, int flag = 0x181fff);
+	static void SinglePlayRefreshSingle(int player, int location, int sequence, int flag = 0xf81fff);
+	static void SinglePlayReload();
+
+	static uint32_t MessageHandler(intptr_t fduel, uint32_t type);
+};
+
+}
+
+#endif //SINGLE_MODE_H
